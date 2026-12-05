@@ -245,6 +245,42 @@ test('symbolSearch stems reaches morphologically distant identifiers on opt-in',
   } finally { store.close() }
 })
 
+test('test-path hits cap at two in the ranked top so tests cannot flood the slots', async () => {
+  // The 0.14 residual: graph-relation queries whose vocabulary lives in test
+  // names flooded all five slots with test-path hits (×0.4 each) and pushed
+  // the implementation file out of the visible top entirely.
+  const dir = tempDir()
+  cleanup.push(dir)
+  const root = path.join(dir, 'project')
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'test'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'flood-cap-fixture', version: '1.0.0' }, null, 2))
+  fs.writeFileSync(path.join(root, 'src', 'graph.js'), 'export function importGraph() { return { nodes: [], edges: [] } }\n')
+  for (const name of ['aa', 'bb', 'cc', 'dd']) {
+    fs.writeFileSync(path.join(root, 'test', `${name}.test.js`), `export function graphImportProbe${name.toUpperCase()}() { return "graph import chain cycle" }\n`)
+  }
+  const store = new MemoryStore({ dbPath: path.join(root, '.memai', 'mem.db'), root })
+  store.setMeta('root', root)
+  const pages = new MemoryPages({ store, root })
+  try {
+    await pages.index({ maxFiles: 500 })
+    const r = pages.query('graph import chain cycle', { k: 5 })
+    const paths = r.hits.map((h) => h.path ?? '')
+    const isTest = (p) => /(^|\/)test\//.test(p)
+    const nonTest = paths.map((p, i) => (isTest(p) ? null : i)).filter((i) => i !== null)
+    const tests = paths.map((p, i) => (isTest(p) ? i : null)).filter((i) => i !== null)
+    assert.ok(nonTest.length >= 1, `the implementation file must be present: ${paths.join(', ')}`)
+    // The contract is ordering, not slot arithmetic: with more tests than
+    // slots, tail tests legitimately fill remaining slots — but a 3rd+ test
+    // hit may never rank above a non-test hit.
+    for (const t of tests.slice(2)) {
+      for (const n of nonTest) {
+        assert.ok(t > n, `3rd+ test hit (rank ${t + 1}, ${paths[t]}) must rank below every non-test hit (rank ${n + 1}, ${paths[n]})`)
+      }
+    }
+  } finally { store.close() }
+})
+
 test('rg cap is rarity-first: rare and multi-term lines beat generic floods', async () => {
   const { store, pages } = await floodProject()
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

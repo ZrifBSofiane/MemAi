@@ -769,7 +769,7 @@ export class MemoryPages {
    *  surface a file the index alone buried. */
   query(q, { k = 5, budget = DEFAULTS.query, kind = null, rg = false, body = false, deep = false } = {}) {
     const terms = String(q).toLowerCase().split(/[^a-z0-9_$]+/i).filter((t) => t.length >= 2).slice(0, 6)
-    const hits = []
+    let hits = []
     const seen = new Set()
     const push = (h) => {
       const key = h.pageId + '|' + (h.symbol || '')
@@ -821,6 +821,21 @@ export class MemoryPages {
     // One ranked pool with deterministic tie-breaks (score, shorter path, path,
     // line): generic floods can no longer crowd out the right file before rank k.
     hits.sort((a, b) => b.score - a.score || (a.path?.length ?? 0) - (b.path?.length ?? 0) || (a.path ?? '').localeCompare(b.path ?? '') || (a.line ?? 0) - (b.line ?? 0))
+    // Test-flood cap (0.15): a query whose vocabulary lives in test names can
+    // fill every slot with ×0.4-demoted test hits and hide the implementation
+    // entirely ("reverse importer chains cycle" class). At most two test-path
+    // hits keep their sorted position; the rest move behind all non-test hits
+    // (stable order, still reachable).
+    const kept = []
+    const testTail = []
+    let testKept = 0
+    for (const h of hits) {
+      if (h.path && isTestPath(h.path)) {
+        if (testKept++ < 2) kept.push(h)
+        else testTail.push(h)
+      } else kept.push(h)
+    }
+    if (testTail.length) hits = [...kept, ...testTail]
     const top = hits.slice(0, k + (rg ? 5 : 0))
     if (this.staleCheck !== false) {
       for (const h of top) {
