@@ -213,6 +213,38 @@ test('symbol search splits multi-word queries and ranks by specificity', async (
   } finally { store.close() }
 })
 
+test('symbolSearch stems reaches morphologically distant identifiers on opt-in', async () => {
+  // The 0.14 residual: "calibrate" never lexically matches setCalibration /
+  // calibrationReport, so src/calibration.js cannot rank at all. The stem
+  // pass (opt-in, ranking path only) must reach them without letting stem
+  // rows outrank exact-form matches.
+  const dir = tempDir()
+  cleanup.push(dir)
+  const root = path.join(dir, 'project')
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'stem-fixture', version: '1.0.0' }, null, 2))
+  fs.writeFileSync(path.join(root, 'src', 'estimate.js'), 'export function estimateTokens(text) { return text.length }\n')
+  fs.writeFileSync(path.join(root, 'src', 'calibration.js'), 'export function setCalibration(cpt) { return cpt }\nexport function calibrationReport() { return {} }\n')
+  const store = new MemoryStore({ dbPath: path.join(root, '.memai', 'mem.db'), root })
+  store.setMeta('root', root)
+  const pages = new MemoryPages({ store, root })
+  try {
+    await pages.index({ maxFiles: 500 })
+    // Precondition: the lexical pass has rows (estimateTokens) but no calibration* rows.
+    const lexical = store.symbolSearch('calibrate chars per token', { limit: 20 })
+    assert.ok(lexical.some((s) => s.name === 'estimateTokens'), `lexical pass must serve the shared-term row: ${JSON.stringify(lexical.slice(0, 5))}`)
+    assert.ok(!lexical.some((s) => /calibration/i.test(s.name)), 'lexical pass must not match calibration* names')
+
+    const stemmed = store.symbolSearch('calibrate chars per token', { limit: 20, stems: true })
+    assert.ok(stemmed.some((s) => s.path === 'src/calibration.js' && s.name === 'setCalibration'), `stem pass must reach setCalibration: ${JSON.stringify(stemmed.slice(0, 5))}`)
+    assert.ok(stemmed.some((s) => s.name === 'calibrationReport'), 'stem pass reaches every stem-matched row')
+
+    // Exact-form contract: a row matching the raw term outranks stem-only rows.
+    const exact = store.symbolSearch('estimateTokens', { limit: 20, stems: true })
+    assert.equal(exact[0]?.name, 'estimateTokens', 'exact match keeps rank 1 over stem rows')
+  } finally { store.close() }
+})
+
 test('rg cap is rarity-first: rare and multi-term lines beat generic floods', async () => {
   const { store, pages } = await floodProject()
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

@@ -781,7 +781,7 @@ export class MemoryPages {
     // at k*2 beforehand would make the *set* of hits depend on k (a page could
     // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
     const gatherIndex = () => {
-      for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8) })) {
+      for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8), stems: true })) {
         push({ pageId: `file:${s.path}`, kind: 'symbol', path: s.path, symbol: s.name, symbolKind: s.kind, line: s.line, snippet: s.signature, score: s.score })
       }
       for (const p of this.store.searchPages(q, { limit: Math.max(40, k * 8) })) {

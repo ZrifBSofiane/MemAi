@@ -309,7 +309,7 @@ export class MemoryStore {
    *  is across symbol names (IDF), so a generic-term prefix cannot outrank
    *  evidence about a rare term. Symbols matching more (and tighter) terms
    *  score higher. Non-test first. */
-  symbolSearch(q, { limit = 8 } = {}) {
+  symbolSearch(q, { limit = 8, stems = false } = {}) {
     // Single-term queries keep 1-char identifiers (fault/graph symbol targets
     // like `c`); multi-term queries drop 1-char noise words.
     const parts = String(q).toLowerCase().split(/[^a-z0-9_$]+/i).filter(Boolean)
@@ -323,23 +323,34 @@ export class MemoryStore {
       idf.set(t, 1 / Math.log(1 + Math.max(row?.n ?? 0, 1)))
     }
     const best = new Map() // path|name|line -> row with summed per-term bonus
-    for (const t of terms) {
+    const collectTerm = (term, weight, idfKey = term) => {
       const rows = this.all(
         `SELECT name, kind, path, line, signature,
                 CASE WHEN lname = ? THEN 0 WHEN ltrim(lname, '_') LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END AS rank
          FROM symbols WHERE lname = ? OR lname LIKE ? ESCAPE '\\' OR lname LIKE ? ESCAPE '\\'
          ORDER BY rank, length(path), path, line LIMIT 200`,
-        t, `${escapeLike(t)}%`, t, `${escapeLike(t)}%`, `%${escapeLike(t)}%`
+        term, `${escapeLike(term)}%`, term, `${escapeLike(term)}%`, `%${escapeLike(term)}%`
       )
       for (const r of rows) {
         const key = `${r.path}|${r.name}|${r.line}`
         // Headings are prose, not identifiers — demote them in identifier-first
         // ranking (they stay reachable as page hits via FTS).
         const factor = r.kind === 'heading' ? 0.4 : 1
-        const bonus = (r.rank === 0 ? 1.2 : r.rank === 1 ? 0.9 : 0.4) * idf.get(t) * factor
+        const bonus = (r.rank === 0 ? 1.2 : r.rank === 1 ? 0.9 : 0.4) * idf.get(idfKey) * factor * weight
         const cur = best.get(key)
         if (cur) cur.score = Math.round((cur.score + bonus) * 1000) / 1000
         else best.set(key, { ...r, score: Math.round(bonus * 1000) / 1000 })
+      }
+    }
+    for (const t of terms) collectTerm(t, 1)
+    // Stem pass (0.15, opt-in from the ranking path): `calibrate` must reach
+    // `setCalibration` when no identifier contains the surface form. Stem rows
+    // weigh 0.8 so an exact-form match of the same row always outranks one
+    // found only through the stem.
+    if (stems) {
+      for (const t of terms) {
+        const st = stemWord(t)
+        if (st !== t && st.length >= 5) collectTerm(st, 0.8, t)
       }
     }
     // Test names are English prose (often whole sentences); a test that merely
@@ -499,3 +510,15 @@ export class MemoryStore {
 }
 
 function escapeLike(s) { return s.replace(/[%_\\]/g, (m) => `\\${m}`) }
+
+const STEM_SUFFIXES = ['izations', 'ization', 'ations', 'ation', 'ions', 'ings', 'ing', 'ies', 'ers', 'ate', 'ed', 'es', 's']
+/** Strip one morphological suffix for the symbolSearch stem pass
+ *  (`calibrate` ~ `calibration`, `detection` ~ `detect`). Longest suffix
+ *  wins; never strip into a stem shorter than 5 chars. */
+function stemWord(w) {
+  const s = String(w).toLowerCase()
+  for (const suf of STEM_SUFFIXES) {
+    if (s.length - suf.length >= 5 && s.endsWith(suf)) return s.slice(0, s.length - suf.length)
+  }
+  return s
+}
