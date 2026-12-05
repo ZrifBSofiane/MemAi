@@ -20,7 +20,7 @@ import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { sha1 } from './store.mjs'
 import { estTokens, clampText } from './tokens.mjs'
-import { EXTRACTOR_VERSION, KEYWORDS, langOf, isTestPath, isDocPath } from './extract.mjs'
+import { EXTRACTOR_VERSION, KEYWORDS, langOf, isTestPath, isDocPath, indexFiles } from './extract.mjs'
 
 export const DEFAULTS = {
   card: 700, map: 3500, get: 1200, fault: 1200, query: 400, diff: 600, graph: 500, pack: 1500,
@@ -113,12 +113,16 @@ export function normPath(p) {
 }
 
 export class MemoryPages {
-  constructor({ store, root }) {
+  constructor({ store, root, selfHeal = true }) {
     this.store = store
     this.root = path.resolve(root)
     // Serve-time staleness detection (compare store vs disk). Set to false to
     // disable (`--no-stale` / MEMAI_NO_STALE=1 on the CLI).
     this.staleCheck = true
+    // Serve-time self-heal: re-distil a stale file when it is the direct serve
+    // target (`--no-self-heal` / MEMAI_NO_SELF_HEAL=1 on the CLI, read-only
+    // stores fall back on their own).
+    this.selfHeal = selfHeal
   }
 
   // ------------------------------------------------------------- indexing ---
@@ -175,16 +179,58 @@ export class MemoryPages {
     return { stale: false, staleNote: '' }
   }
 
+  // ------------------------------------------------------------ self-heal ---
+
+  /**
+   * Serve-time self-heal: when `row`'s file changed on disk since the index,
+   * re-distil it in-process (indexFiles also rebuilds card/map and records the
+   * version) so the reply is fresh instead of a [STALE] pointer that costs the
+   * agent another full-context request. Returns the fresh row, or null when
+   * nothing changed / healing is impossible (read-only store, missing file) —
+   * the caller then serves the stored page with its honest [STALE] label.
+   */
+  _healFile(row) {
+    if (!row || this.staleCheck === false || this.selfHeal === false) return null
+    try {
+      if (this._diskDiff(row) !== 'changed') return null
+      indexFiles(this.store, { root: this.root, paths: [row.path] })
+      return this.store.getFile(row.path) ?? null
+    } catch { return null } // unwritable store etc. -> stale serve as before
+  }
+
+  /**
+   * Bounded stale sweep for total misses: a lookup that finds nothing may have
+   * been caused by an unindexed edit, so heal up to `cap` changed files and let
+   * the caller retry once. Returns the number healed (0 = the index was clean,
+   * the miss is a real miss rather than staleness).
+   */
+  _healChangedFiles(cap = 10) {
+    if (this.staleCheck === false || this.selfHeal === false) return 0
+    const scan = this._staleScan()
+    if (!scan || !scan.changed) return 0
+    let healed = 0
+    for (const row of this.store.allFiles()) {
+      if (healed >= cap) break
+      try { if (this._diskDiff(row, { quick: true }) !== 'changed') continue } catch { continue }
+      if (this._healFile(row)) healed++
+    }
+    return healed
+  }
+
   // --------------------------------------------------------------- paging ---
 
   resolve(pageId, { budget = DEFAULTS.get } = {}) {
-    const page = this.store.getPage(pageId)
+    // `let`: a self-heal may re-read a fresher version of a file page.
+    let page = this.store.getPage(pageId)
     if (!page) return { ok: false, error: `no such page: ${pageId}`, pageId, tokens: 0 }
     const version = page.version_hash.slice(0, 8)
     let stale = null
     let staleNote = ''
     if (this.staleCheck !== false) {
       if (page.id.startsWith('file:')) {
+        const row = this.store.getFile(page.id.slice(5))
+        // Direct serve target: heal first, then re-read the page it produced.
+        if (row && this._healFile(row)) page = this.store.getPage(page.id) ?? page
         const s = this._fileStale(this.store.getFile(page.id.slice(5)))
         if (s) { stale = s.stale; staleNote = s.staleNote }
       } else if (page.id === 'project.card' || page.id === 'project.map') {
@@ -367,9 +413,10 @@ export class MemoryPages {
 
   _findFile(p) {
     const exact = this.store.getFile(p)
-    if (exact) return exact
+    if (exact) return this._healFile(exact) ?? exact
     const rows = this.store.all('SELECT * FROM files WHERE path LIKE ? ESCAPE \'\\\' ORDER BY length(path) LIMIT 5', `%${p.replace(/[%_\\]/g, (c) => `\\${c}`)}`)
-    return rows.length === 1 ? rows[0] : null
+    if (rows.length !== 1) return null
+    return this._healFile(rows[0]) ?? rows[0]
   }
 
   /**
@@ -437,9 +484,21 @@ export class MemoryPages {
       }
     } else {
       candidates = this.store.symbolSearch(name, { limit: 8 })
+      // A total miss may be staleness (the symbol was just written): heal the
+      // changed files once, then retry before giving up.
+      if (!candidates.length && this._healChangedFiles()) {
+        candidates = this.store.symbolSearch(name, { limit: 8 })
+      }
       if (!candidates.length) return { ok: false, error: `symbol not found: ${name}`, tokens: 0 }
     }
-    const best = candidates[0]
+    let best = candidates[0]
+    // Direct serve target: heal the file before slicing so stale line numbers
+    // cannot cut the wrong span, then re-resolve the symbol on the fresh page.
+    if (this._healFile(this.store.getFile(best.path))) {
+      const fresh = this.store.symbolsForPage(`file:${best.path}`)
+        .filter((s) => s.name === best.name || s.lname === best.name.toLowerCase())
+      if (fresh.length) { candidates = fresh; best = fresh[0] }
+    }
     const pageId = `file:${best.path}`
     let buf
     try { buf = fs.readFileSync(path.join(this.root, best.path)) } catch { return { ok: false, error: `file vanished from disk: ${best.path} — re-index`, tokens: 0 } }
@@ -650,15 +709,24 @@ export class MemoryPages {
     // Fetch a k-independent pool: page hits are re-scored below, so truncating
     // at k*2 beforehand would make the *set* of hits depend on k (a page could
     // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
-    for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8) })) {
-      push({ pageId: `file:${s.path}`, kind: 'symbol', path: s.path, symbol: s.name, symbolKind: s.kind, line: s.line, snippet: s.signature, score: s.score })
-    }
-    for (const p of this.store.searchPages(q, { limit: Math.max(40, k * 8) })) {
-      if (kind && !p.pageId.startsWith(kind)) continue
-      if (p.pageId.startsWith('file:')) {
-        push({ pageId: p.pageId, kind: 'page', path: p.path, symbol: null, line: null, snippet: p.snippet, score: pageScore(p.path, terms) })
+    // Fetch a k-independent pool: page hits are re-scored below, so truncating
+    // at k*2 beforehand would make the *set* of hits depend on k (a page could
+    // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
+    const gatherIndex = () => {
+      for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8) })) {
+        push({ pageId: `file:${s.path}`, kind: 'symbol', path: s.path, symbol: s.name, symbolKind: s.kind, line: s.line, snippet: s.signature, score: s.score })
+      }
+      for (const p of this.store.searchPages(q, { limit: Math.max(40, k * 8) })) {
+        if (kind && !p.pageId.startsWith(kind)) continue
+        if (p.pageId.startsWith('file:')) {
+          push({ pageId: p.pageId, kind: 'page', path: p.path, symbol: null, line: null, snippet: p.snippet, score: pageScore(p.path, terms) })
+        }
       }
     }
+    gatherIndex()
+    // Zero hits may be staleness (the code was just written): heal the changed
+    // files once and retry before falling through to the ripgrep pass.
+    if (!hits.length && this._healChangedFiles()) gatherIndex()
     let rgNote = null
     // A body-only string (error text, literal) is invisible to the signature
     // index. When the index finds nothing, run the existing ripgrep pass

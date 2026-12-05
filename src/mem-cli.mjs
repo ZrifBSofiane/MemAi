@@ -64,7 +64,7 @@ Examples:
 // Flags that are pure switches: they never consume the next token as a value,
 // so `graph --shortest <a> <b>` and `query --rg <terms>` parse correctly.
 const BOOLEAN_FLAGS = new Set([
-  'json', 'text', 'force', 'no-stale', 'read-only', 'rg', 'deep', 'stats',
+  'json', 'text', 'force', 'no-stale', 'no-self-heal', 'read-only', 'rg', 'deep', 'stats',
   'last', 'checkpoint', 'shortest', 'no-card', 'global', 'link', 'md', 'purge', 'missing-only',
   'body',
 ])
@@ -94,6 +94,7 @@ function open(flags) {
   const root = store.getMeta('root') ? path.resolve(store.getMeta('root')) : cwd
   const pages = new MemoryPages({ store, root })
   pages.staleCheck = !(flags['no-stale'] || process.env.MEMAI_NO_STALE === '1')
+  pages.selfHeal = !(flags['no-self-heal'] || process.env.MEMAI_NO_SELF_HEAL === '1')
   return { store, pages, root, dbPath, readOnly }
 }
 
