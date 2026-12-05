@@ -82,6 +82,42 @@ const effectiveFaultBudget = (budget, bodyText) => {
   return base
 }
 
+/** Nearest indexed symbols for a name that matched nothing: shared character
+ *  bigrams (Dice) plus camel/underscore segment overlap and a prefix bonus.
+ *  A low threshold keeps wild guesses out — a miss with no close name stays a
+ *  clean miss instead of inventing a target. */
+const nameBigrams = (s) => {
+  const out = new Set()
+  for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2))
+  return out
+}
+const nameDice = (a, b) => {
+  if (!a.size || !b.size) return 0
+  let inter = 0
+  for (const g of a) if (b.has(g)) inter++
+  return (2 * inter) / (a.size + b.size)
+}
+const nameSegments = (s) => String(s).split(/[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])/).filter((x) => x.length >= 3).map((x) => x.toLowerCase())
+function suggestSymbols(name, rows, limit = 3) {
+  const q = String(name).toLowerCase()
+  if (q.length < 4) return []
+  const qBig = nameBigrams(q)
+  const qSegs = nameSegments(q)
+  const scored = []
+  const seen = new Set()
+  for (const r of rows) {
+    const n = String(r.name).toLowerCase()
+    if (n === q || seen.has(n)) continue
+    seen.add(n)
+    let s = nameDice(qBig, nameBigrams(n))
+    const segs = nameSegments(n)
+    for (const seg of qSegs) if (segs.includes(seg)) s += 0.15
+    if (n.startsWith(q) || q.startsWith(n)) s += 0.2
+    if (s >= 0.4) scored.push({ s: Math.round(s * 1000) / 1000, r })
+  }
+  return scored.sort((a, b) => b.s - a.s || a.r.path.localeCompare(b.r.path) || a.r.line - b.r.line).slice(0, limit).map((x) => x.r)
+}
+
 /** Symbols whose slice can stand in for a body: code declarations, not
  *  prose headings or test names. */
 const isCodeSym = (r) => ['function', 'method', 'class', 'type', 'route', 'export'].includes(r.kind)
@@ -490,15 +526,29 @@ export class MemoryPages {
     return { callees, callers }
   }
 
+  /** A miss with information: the nearest indexed names (did-you-mean) so the
+   *  next call lands instead of the agent guessing again. Still ok:false. */
+  _missReply(name, wantedPath) {
+    const suggestions = suggestSymbols(name, this.store.allSymbolNames())
+      .map((s) => ({ name: s.name, path: s.path, line: s.line, kind: s.kind }))
+    const lines = [`# fault ${name}${wantedPath ? ` in ${wantedPath}` : ''} — no match`]
+    if (suggestions.length) lines.push(`# did you mean: ${suggestions.map((s) => `${s.name} (${s.path}:${s.line})`).join(', ')}`)
+    return {
+      ok: false,
+      error: wantedPath ? `symbol ${name} not found in ${wantedPath}` : `symbol not found: ${name}`,
+      ...(suggestions.length ? { suggestions } : {}),
+      tokens: estTokens(lines.join('\n')),
+      text: lines.join('\n'),
+    }
+  }
+
   _faultSymbol(name, wantedPath, { budget, deep = false }) {
     let candidates
     if (wantedPath) {
       const f = this._findFile(wantedPath)
       if (!f) return { ok: false, error: `no such file: ${wantedPath}`, tokens: 0 }
       candidates = this.store.symbolsForPage(f.page_id).filter((s) => s.lname === name.toLowerCase() || s.name === name)
-      if (!candidates.length) {
-        return { ok: false, error: `symbol ${name} not found in ${f.path}; try query ${name}`, tokens: 0, candidates: this.store.symbolSearch(name, { limit: 3 }) }
-      }
+      if (!candidates.length) return this._missReply(name, wantedPath)
     } else {
       candidates = this.store.symbolSearch(name, { limit: 8 })
       // A total miss may be staleness (the symbol was just written): heal the
@@ -506,7 +556,7 @@ export class MemoryPages {
       if (!candidates.length && this._healChangedFiles()) {
         candidates = this.store.symbolSearch(name, { limit: 8 })
       }
-      if (!candidates.length) return { ok: false, error: `symbol not found: ${name}`, tokens: 0 }
+      if (!candidates.length) return this._missReply(name, null)
     }
     let best = candidates[0]
     // Direct serve target: heal the file before slicing so stale line numbers
@@ -786,6 +836,20 @@ export class MemoryPages {
     for (const h of top) {
       lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}`)
     }
+    // Miss facts: which query terms matched nothing (so the agent can rephrase
+    // the right half), and — on a total miss — the nearest indexed names.
+    const matched = new Set()
+    for (const h of hits) {
+      const hay = `${h.path ?? ''} ${h.symbol ?? ''} ${h.snippet ?? ''}`.toLowerCase()
+      for (const t of terms) if (!matched.has(t) && hay.includes(t)) matched.add(t)
+    }
+    const unmatchedTerms = terms.filter((t) => !matched.has(t))
+    if (top.length && unmatchedTerms.length) lines.push(`# terms with no match: ${unmatchedTerms.join(', ')}`)
+    if (!top.length) {
+      lines.push(`# no hits — terms with no match: ${terms.join(', ') || q}`)
+      const sugg = suggestSymbols(q, this.store.allSymbolNames())
+      if (sugg.length) lines.push(`# closest symbols: ${sugg.map((s) => `${s.name} (${s.path})`).join(', ')}`)
+    }
     if (!top.length) lines.push('(no hits — try a broader term or `map`)')
     if (rgNote) lines.push(`(${rgNote})`)
     const r = clampText(lines.join('\n'), budget)
@@ -843,7 +907,7 @@ export class MemoryPages {
         }
       }
     }
-    return { ok: true, query: q, hits: top, count: top.length, rgNote, body: body ? bodySection : undefined, tokens, budget, truncated: r.truncated, text }
+    return { ok: true, query: q, hits: top, count: top.length, rgNote, unmatchedTerms, body: body ? bodySection : undefined, tokens, budget, truncated: r.truncated, text }
   }
 
   // ---------------------------------------------------------------- graph ---

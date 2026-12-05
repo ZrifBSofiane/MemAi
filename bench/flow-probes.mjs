@@ -141,6 +141,28 @@ async function flowAutoComplete(tree) {
   return out
 }
 
+/** Flow E: a typo'd fault. Old: a bare error, then a query that also misses —
+ *  the agent is on grep. New: the miss names the nearest symbol, so the very
+ *  next fault lands. */
+async function flowMissSuggest(tree) {
+  const p = await freshProject(tree)
+  await p.call('index', () => p.pages.index({ maxFiles: 500 }))
+  const t0 = p.steps.length
+  let r = await p.call('fault verfyToken', () => p.pages.fault('verfyToken'))
+  if (!r.ok) {
+    const sugg = r.suggestions?.[0]?.name
+    if (sugg) r = await p.call(`fault ${sugg} (suggested)`, () => p.pages.fault(sugg))
+    else {
+      r = await p.call('query verfyToken', () => p.pages.query('verfyToken', { k: 5 }))
+      const top = r.hits?.[0]?.symbol
+      if (top) r = await p.call(`fault ${top} (top hit)`, () => p.pages.fault(top))
+    }
+  }
+  const out = { calls: p.steps.length - t0, bytes: p.steps.slice(t0).reduce((a, s) => a + s.bytes, 0), ok: r.ok, found: !!r.ok, ms: p.steps.slice(t0).reduce((a, s) => a + s.ms, 0) }
+  await closeProject(p)
+  return out
+}
+
 /** Control: clean serves on a fresh index — identical work in both trees. */
 async function flowControl(tree) {
   const p = await freshProject(tree)
@@ -159,6 +181,7 @@ const probeAll = async (tree) => ({
   movedLine: await flowMovedLine(tree),
   getFile: await flowGetFile(tree),
   autoComplete: await flowAutoComplete(tree),
+  missSuggest: await flowMissSuggest(tree),
   control: await flowControl(tree),
 })
 
@@ -180,7 +203,7 @@ console.log(JSON.stringify({ baseline: { dir: baselineDir, ...base }, treatment:
 // Gates: stale flows must not cost more calls in the treatment and must end
 // ok and non-stale; the control must stay clean and byte-identical.
 const gates = []
-for (const k of ['newSymbol', 'movedLine', 'getFile', 'autoComplete']) {
+for (const k of ['newSymbol', 'movedLine', 'getFile', 'autoComplete', 'missSuggest']) {
   gates.push([`flow ${k}: fewer or equal calls`, tre[k].calls <= base[k].calls])
   gates.push([`flow ${k}: treatment answers ok and fresh`, tre[k].ok && !tre[k].stale])
 }
