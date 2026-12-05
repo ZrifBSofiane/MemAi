@@ -4,6 +4,56 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] — 2026-12-05
+
+Every lever in this release removes a model-issued call or makes the first
+call sufficient — the only categories that ever won a live billed-token A/B
+(see `bench/BENCHMARK-0.13.0-call-completion.md` for this round's gates).
+
+### Added
+
+- **Serve-time self-heal.** When a file changed on disk since the index,
+  `fault`/`get` re-distil the target file in-process (bounded single-file
+  index; card/map/version rebuilt) and serve fresh instead of a `[STALE]`
+  pointer. A total symbol/query miss heals the changed files once and retries,
+  so a symbol written seconds ago is findable on the first call. `query` keeps
+  finder semantics; card/map keep the corpus scan; read-only stores fall back
+  to the honest `[STALE]` serve. Off with `--no-self-heal` /
+  `MEMAI_NO_SELF_HEAL=1`.
+- **Fault auto-complete.** With no explicit budget, a whole symbol up to 2,500
+  tokens (the MCP fault clamp) is served `(complete)` in one call instead of
+  truncating at 1,200 and forcing a re-fault. Explicit budgets still win;
+  batch slices keep their divided share.
+- **Informative misses.** A fault of an unknown name suggests the nearest
+  indexed symbols (Dice bigrams + segment overlap, 0.4 threshold, max 3) with
+  `path:line`; a query names its unmatched terms and, on a total miss, the
+  closest symbols. No wild guesses — far-off names stay clean misses.
+- **Stop-hook checkpoint.** `memai hook stop` records the resume checkpoint
+  silently (agent resolution as the CLI); `memai init` wires it into the
+  zcode and Claude hook configs. The model no longer spends a full-context
+  request on session-end bookkeeping.
+- **CLI text by default.** The JSON envelope measured 1.07–3.39× the text
+  payload and real sessions passed `--text` in 1 of 111 calls; text is now the
+  default and `--json` opts back into the machine envelope. `--text` stays
+  accepted.
+- **Comment indexing (extractor x2).** The doc comment directly above a
+  symbol rides its signature — file pages, query snippets and FTS inherit it,
+  so natural-language queries reach code whose names never mention the
+  concept. Full re-index on first run after the bump.
+
+### Measured (local, no model calls; same-corpus old-vs-new)
+
+- Deterministic flow probes (`bench/flow-probes.mjs`, identical corpus, both
+  arms): stale flows 3 → 1 call (new symbol −500 reply bytes, moved line
+  −928, stale get −934); auto-complete flow 2 → 1 call (−4,733 bytes); typo
+  flow ends ok in the same 2 calls; clean-reply control byte-identical.
+- Same-corpus eval with the x2 extractor: shipped 100 % recall both, index
+  MRR 0.80 both, hybrid MRR 0.74 → 0.80; extended 80 %/85 % → **83 %/93 %**
+  recall (33/40, 37/40), MRR 0.60/0.56 → 0.63/0.60. Zero right→wrong.
+- 174 unit tests, 18 selftest checks green on the release tree; cost baseline
+  re-pinned (instruction surfaces grew ~40 tokens — guidance compaction
+  measured +151 % live in 0.8.0 and stays banned).
+
 ## [0.12.0] — 2026-11-24
 
 ### Fixed

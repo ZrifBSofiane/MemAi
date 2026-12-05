@@ -32,7 +32,7 @@ prompt tokens **7.8×** and cost **−56%** on that task.
 | --- | --- |
 | **One small card** | `memai card` → stack, entrypoints, build/test commands, layout, conventions, paging rules. ~200–280 tokens, byte-stable, content-addressed, with the current version for resume. |
 | **One manifest** | `memai map` → one line per file with LOC + top symbols, budget-capped. The agent knows what exists without reading it. |
-| **Demand paging** | `memai query` returns ranked `path:line` snippets; `memai fault` materialises one symbol body — complete up to 1,200 tokens, labelled `(complete)` or `(truncated)`; `query --body --deep` returns the located body plus callers/callees in one call. Every response is token-counted and clamped to a hard budget. |
+| **Demand paging** | `memai query` returns ranked `path:line` snippets; `memai fault` materialises one symbol body — a whole symbol up to 2,500 tokens comes back `(complete)` without a budget (smaller slices labelled `(rest of …)`/`(truncated)`); `query --body --deep` returns the located body plus callers/callees in one call. Every response is token-counted and clamped to a hard budget. |
 | **Merkle deltas** | `memai diff --since <hash>` returns added/changed/removed files plus symbol churn in ~100 tokens; `diff --faults <sym>` appends the named slices. A new session or a fresh subagent resumes from a version stamp. |
 | **A shared board** | `note`/`post`/`inbox`/`merge` — append-only typed messages carrying page ids, never file bodies. Agents share state without model-written summaries or steering messages. |
 | **One integration surface** | A stdio [MCP](https://modelcontextprotocol.io) server (`memai-mcp`) plus a CLI (`memai`). `memai init` writes the per-agent instruction blocks and config snippets. |
@@ -240,7 +240,7 @@ npx -y memai-cli index
 npx -y memai-cli card                  # ~270-token orientation, once per session
 npx -y memai-cli query "where is auth checked"
 npx -y memai-cli query "verify token" --body --deep   # locate + body + callers/callees, one call
-npx -y memai-cli fault verifyToken     # one complete body slice (up to 1,200 tok), labelled
+npx -y memai-cli fault verifyToken     # one complete body slice (up to 2,500 tok), labelled
 npx -y memai-cli fault verifyToken,issueToken  # batch: several slices, one call
 npx -y memai-cli diff --since <version>  # on the next session / in a subagent
 npx -y memai-cli diff --since <version> --faults verifyToken  # delta + the changed slice
@@ -280,10 +280,10 @@ an install vs copied from vendor docs) is in
 
 | Agent | Instructions | MCP | Auto-inject | Adapter |
 | --- | --- | --- | --- | --- |
-| **Claude Code** | `CLAUDE.md` block | project `.mcp.json` → `mcpServers.memai`, or `claude mcp add` | `SessionStart`/`SubagentStart` hooks (`memai hook card`) + skill | [`adapters/claude-code/`](adapters/claude-code/) |
+| **Claude Code** | `CLAUDE.md` block | project `.mcp.json` → `mcpServers.memai`, or `claude mcp add` | `SessionStart`/`SubagentStart`/`Stop` hooks (`memai hook card`/`stop`) + skill | [`adapters/claude-code/`](adapters/claude-code/) |
 | **Codex** | `AGENTS.md` block | `~/.codex/config.toml` → `[mcp_servers.memai]` | instruction block only | [`adapters/codex/`](adapters/codex/) |
 | **OpenCode** | `AGENTS.md` block | `opencode.json` → `mcp.servers.memai` (v2 shape) | `initialize.instructions` appended by OpenCode | [`adapters/opencode/`](adapters/opencode/) |
-| **ZCode** | `AGENTS.md` block | `~/.zcode/cli/config.json` → `mcp.servers.memai` | process hook on `SessionStart` (opt-in) | [`adapters/zcode/`](adapters/zcode/) |
+| **ZCode** | `AGENTS.md` block | `~/.zcode/cli/config.json` → `mcp.servers.memai` | process hooks on `SessionStart`/`Stop` (opt-in) | [`adapters/zcode/`](adapters/zcode/) |
 | **DeepSeek Harness (DSH)** | in-process plugin guidance + `AGENTS.md` | MCP server (supported path) | experimental in-process bundle | [`adapters/dsh/`](adapters/dsh/) |
 | **Generic MCP** (Cursor, Zed, Cline, Gemini CLI, …) | the agent's rules file | `mcpServers` JSON (Zed: `context_servers`) | — | [`adapters/generic/`](adapters/generic/) |
 

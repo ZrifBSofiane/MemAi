@@ -1,41 +1,41 @@
 {
   "surfaces": {
     "schema": 1058,
-    "instructions": 208,
-    "initBlock": 590,
-    "skillFrontmatter": 222,
-    "card": 287,
-    "total": 2365
+    "instructions": 220,
+    "initBlock": 634,
+    "skillFrontmatter": 220,
+    "card": 286,
+    "total": 2418
   },
   "delivered": [
     {
       "id": "B1-query",
-      "jsonTokens": 405,
-      "textTokens": 132
+      "jsonTokens": 153,
+      "textTokens": 153
     },
     {
       "id": "B1-fault",
-      "jsonTokens": 635,
+      "jsonTokens": 557,
       "textTokens": 557
     },
     {
       "id": "B2",
-      "jsonTokens": 231,
+      "jsonTokens": 128,
       "textTokens": 128
     },
     {
       "id": "B3",
-      "jsonTokens": 445,
+      "jsonTokens": 192,
       "textTokens": 192
     },
     {
       "id": "B5",
-      "jsonTokens": 689,
-      "textTokens": 218
+      "jsonTokens": 227,
+      "textTokens": 227
     },
     {
       "id": "B6",
-      "jsonTokens": 129,
+      "jsonTokens": 69,
       "textTokens": 69
     }
   ]
