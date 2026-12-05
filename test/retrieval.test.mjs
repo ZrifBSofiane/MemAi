@@ -60,7 +60,7 @@ test('query --rg degrades to a note when rg is unavailable', async () => {
   const { root, store, pages } = await project()
   try {
     pages._rgSearch = undefined // defensive: the CLI path is what we test
-    const res = await runNode([SELF.bin, 'query', 'verifyToken', '--rg', '--root', root], {
+    const res = await runNode([SELF.bin, 'query', 'verifyToken', '--rg', '--json', '--root', root], {
       cwd: root, env: { PATH: '' }, timeoutMs: 30000,
     })
     assert.equal(res.code, 0, `query must not fail without rg: ${res.stderr}`)
@@ -89,13 +89,13 @@ test('miss log: record, dedupe-free stats, per-tool breakdown', async () => {
     assert.match(stats.text, /miss stats — 3 recorded/)
 
     // CLI surface.
-    const r = await runNode([SELF.bin, 'miss', 'config hot reload', '--found-by', 'grep', '--path', 'src/config.js', '--root', root], { cwd: root })
+    const r = await runNode([SELF.bin, 'miss', 'config hot reload', '--found-by', 'grep', '--path', 'src/config.js', '--json', '--root', root], { cwd: root })
     assert.equal(r.code, 0, r.stderr)
     const rec = JSON.parse(r.stdout.trim())
     assert.equal(rec.ok, true)
     assert.equal(typeof rec.id, 'number')
 
-    const s = await runNode([SELF.bin, 'miss', '--stats', '--root', root], { cwd: root })
+    const s = await runNode([SELF.bin, 'miss', '--stats', '--json', '--root', root], { cwd: root })
     assert.equal(s.code, 0, s.stderr)
     const parsed = JSON.parse(s.stdout.trim())
     assert.equal(parsed.ok, true)
@@ -132,13 +132,13 @@ test('fault --deep: callees from the slice, callers from signatures', async () =
 test('MCP surface: mem op=miss records, op=query passes rg, op=fault passes deep', async () => {
   const { root } = await project()
   try {
-    const res = await runNode([SELF.bin, 'query', 'hookProbe', '--rg', '--root', root], { cwd: root })
+    const res = await runNode([SELF.bin, 'query', 'hookProbe', '--rg', '--json', '--root', root], { cwd: root })
     assert.equal(res.code, 0, res.stderr)
     const parsed = JSON.parse(res.stdout.trim())
     assert.equal(parsed.ok, true)
     assert.ok('rgNote' in parsed, 'rg envelope carries the note field even when null')
 
-    const m = await runNode([SELF.bin, 'miss', 'probe term', '--root', root], { cwd: root })
+    const m = await runNode([SELF.bin, 'miss', 'probe term', '--json', '--root', root], { cwd: root })
     assert.equal(m.code, 0, m.stderr)
     assert.equal(JSON.parse(m.stdout.trim()).ok, true)
   } finally { /* cleanup via test.after */ }
@@ -404,13 +404,13 @@ test('fault and get accept comma-separated batches', async () => {
 test('CLI: query --body and comma batches wire through', async () => {
   const { root, store } = await project()
   try {
-    const r = await runNode([SELF.bin, 'query', 'verifyToken', '--body', '--root', root], { cwd: root })
+    const r = await runNode([SELF.bin, 'query', 'verifyToken', '--body', '--json', '--root', root], { cwd: root })
     assert.equal(r.code, 0, r.stderr)
     const j = JSON.parse(r.stdout.trim())
     assert.equal(j.body.ok, true)
     assert.match(j.body.text, /token/)
 
-    const f = await runNode([SELF.bin, 'fault', 'verifyToken,issueToken', '--root', root], { cwd: root })
+    const f = await runNode([SELF.bin, 'fault', 'verifyToken,issueToken', '--json', '--root', root], { cwd: root })
     assert.equal(f.code, 0, f.stderr)
     assert.equal(JSON.parse(f.stdout.trim()).results.length, 2)
   } finally { store.close() }

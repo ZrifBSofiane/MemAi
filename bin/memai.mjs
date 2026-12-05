@@ -20,7 +20,7 @@ import { runInit } from '../src/init.mjs'
 import { runSkillCommand } from '../src/skill.mjs'
 import { runWatch } from '../src/watch.mjs'
 import { startServer } from '../mcp/server.mjs'
-import { hookCardPayload, hookIndexFile } from '../mcp/hook.mjs'
+import { hookCardPayload, hookIndexFile, hookCheckpoint } from '../mcp/hook.mjs'
 import { PRODUCT, VERSION, resolveRoot, resolveDb } from '../mcp/paths.mjs'
 
 // The CLI reports the published package version (package.json is always shipped); the MCP
@@ -43,19 +43,21 @@ Usage:
                                   project card as additionalContext (--text for raw text).
   memai hook index                PostToolUse: index the file an editing tool just wrote
                                   (Claude-style JSON payload on stdin; silent; never fails).
+  memai hook stop                 Stop hook: record the resume checkpoint (silent, never fails).
   memai watch [--ensure|--stop|--status] [--debounce-ms N]
                                   Resident daemon: keep the store fresh by watching the tree.
                                   --ensure lazily starts it detached (safe in SessionStart).
   memai index [--max-files N] [--force]   Distil the repo into pages (local, 0 model tokens).
   memai status|card|map|diff|get|query|fault|note|post|inbox|agents|edit|merge ...
-                                  Core paging commands (JSON on stdout, tokens on every reply).
+                                  Core paging commands (text on stdout, tokens on every reply;
+                                  --json for the machine envelope).
   memai graph <path|sym> [--depth N]      Module dependency navigation (importers/imports/chains/cycles).
   memai pack [topic] [--fault "a,b"]      Budgeted handoff bundle for the next session.
   memai eval [--fixtures FILE] [--k N]    Retrieval quality harness (recall@k / MRR per mode).
   memai checkpoint [--agent A]            Save the current version; diff --last resumes from it.
   memai help                      This help.
 
-Global: --root DIR  --db FILE  --text  --cpt N   (env: MEMAI_ROOT, MEMAI_DB, MEMAI_AGENT)
+Global: --root DIR  --db FILE  --json  --cpt N   (env: MEMAI_ROOT, MEMAI_DB, MEMAI_AGENT)
 
 Examples:
   memai init --agent all
@@ -162,6 +164,22 @@ async function main() {
       }
       return 0
     }
+    if (sub === 'stop') {
+      // Stop hook: record the resume checkpoint the CLI's `memai checkpoint`
+      // would record. Silent, never fails a session end.
+      try {
+        await readStdin(1000) // drain the host payload (response preview); unused
+        const result = await hookCheckpoint({
+          root: parsed.flags.root === true ? null : parsed.flags.root,
+          db: parsed.flags.db === true ? null : parsed.flags.db,
+          agent: parsed.flags.agent && parsed.flags.agent !== true ? String(parsed.flags.agent) : null,
+        })
+        if (!result.ok) process.stderr.write(`[memai hook] ${result.error ?? result.reason ?? 'checkpoint failed'}\n`)
+      } catch (err) {
+        process.stderr.write(`[memai hook] ${err?.message ?? err}\n`)
+      }
+      return 0
+    }
     if (sub !== 'card' && sub !== 'session-start') {
       process.stderr.write('usage: memai hook card [--event SessionStart|SubagentStart] [--text] [--root DIR] | memai hook index\n')
       return 2
@@ -193,7 +211,9 @@ async function main() {
   // Everything else is the core paging CLI, pinned to this project's store.
   const forwarded = forwardArgs(argv, parsed)
   const result = await run(forwarded.args)
-  process.stdout.write(render(result, { text: !!parsed.flags.text || !!parsed.flags.t }) + '\n')
+  // Text is the default payload; --json opts back into the machine envelope.
+  // --text stays parsed and accepted for compatibility with existing scripts.
+  process.stdout.write(render(result, { json: !!parsed.flags.json }) + '\n')
   return result.ok ? 0 : 1
 }
 

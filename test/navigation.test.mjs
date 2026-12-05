@@ -290,7 +290,7 @@ test('affected: cycles terminate without duplicates', async () => {
 test('affected + graph --shortest CLI surface', async () => {
   const { root, store } = await project(chainCorpus)
   try {
-    const s = await runNode([SELF.bin, 'graph', 'src/a.js', 'src/c.js', '--shortest', '--root', root], { cwd: root })
+    const s = await runNode([SELF.bin, 'graph', 'src/a.js', 'src/c.js', '--shortest', '--json', '--root', root], { cwd: root })
     assert.equal(s.code, 0, s.stderr)
     const parsed = JSON.parse(s.stdout.trim())
     assert.equal(parsed.ok, true)
@@ -299,13 +299,13 @@ test('affected + graph --shortest CLI surface', async () => {
 
     // Flag-first order must work identically: `--shortest` is boolean and
     // must not swallow the next positional as its value.
-    const sf = await runNode([SELF.bin, 'graph', '--shortest', 'src/a.js', 'src/c.js', '--root', root], { cwd: root })
+    const sf = await runNode([SELF.bin, 'graph', '--shortest', 'src/a.js', 'src/c.js', '--json', '--root', root], { cwd: root })
     assert.equal(sf.code, 0, sf.stderr)
     const pf = JSON.parse(sf.stdout.trim())
     assert.equal(pf.ok, true, `flag-first shortest failed: ${pf.error}`)
     assert.equal(pf.hops, 2)
 
-    const af = await runNode([SELF.bin, 'affected', 'c', '--root', root], { cwd: root })
+    const af = await runNode([SELF.bin, 'affected', 'c', '--json', '--root', root], { cwd: root })
     assert.equal(af.code, 0, af.stderr)
     const pa = JSON.parse(af.stdout.trim())
     assert.equal(pa.ok, true)

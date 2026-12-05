@@ -20,11 +20,15 @@ import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { sha1 } from './store.mjs'
 import { estTokens, clampText } from './tokens.mjs'
-import { EXTRACTOR_VERSION, KEYWORDS, langOf, isTestPath, isDocPath } from './extract.mjs'
+import { EXTRACTOR_VERSION, KEYWORDS, langOf, isTestPath, isDocPath, indexFiles } from './extract.mjs'
 
 export const DEFAULTS = {
   card: 700, map: 3500, get: 1200, fault: 1200, query: 400, diff: 600, graph: 500, pack: 1500,
 }
+// With no explicit budget, a symbol whose whole body fits this cap is served
+// complete in one call instead of truncating at the default and forcing a
+// re-fault (one saved full-context request). Matches the MCP fault clamp.
+export const FAULT_AUTO_MAX = 2500
 export const PAGE_KINDS = ['project.card', 'project.map', 'file:<path>', 'board:<topic>']
 
 // Words that name a *role*, not a specific file: a query containing "test",
@@ -65,6 +69,53 @@ function pageScore(p, terms) {
   // +3 pathBoost, which drowned every code page for token/doc queries; cap it.
   else if (isDoc) s = 0.4 + pathBoost(p, terms) * 0.1
   return Math.round(Math.max(0, s) * 1000) / 1000
+}
+
+/** Effective fault budget: an unset budget (the default 1,200) auto-raises to
+ *  serve the whole body when it fits the 2,500 cap — one complete reply instead
+ *  of a truncated slice that forces a re-fault. Explicit budgets always win. */
+const effectiveFaultBudget = (budget, bodyText) => {
+  const base = budget ?? DEFAULTS.fault
+  if (budget !== undefined) return base
+  const bodyTok = estTokens(bodyText)
+  if (bodyTok > base && bodyTok <= FAULT_AUTO_MAX) return Math.min(FAULT_AUTO_MAX, bodyTok + 48)
+  return base
+}
+
+/** Nearest indexed symbols for a name that matched nothing: shared character
+ *  bigrams (Dice) plus camel/underscore segment overlap and a prefix bonus.
+ *  A low threshold keeps wild guesses out — a miss with no close name stays a
+ *  clean miss instead of inventing a target. */
+const nameBigrams = (s) => {
+  const out = new Set()
+  for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2))
+  return out
+}
+const nameDice = (a, b) => {
+  if (!a.size || !b.size) return 0
+  let inter = 0
+  for (const g of a) if (b.has(g)) inter++
+  return (2 * inter) / (a.size + b.size)
+}
+const nameSegments = (s) => String(s).split(/[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])/).filter((x) => x.length >= 3).map((x) => x.toLowerCase())
+function suggestSymbols(name, rows, limit = 3) {
+  const q = String(name).toLowerCase()
+  if (q.length < 4) return []
+  const qBig = nameBigrams(q)
+  const qSegs = nameSegments(q)
+  const scored = []
+  const seen = new Set()
+  for (const r of rows) {
+    const n = String(r.name).toLowerCase()
+    if (n === q || seen.has(n)) continue
+    seen.add(n)
+    let s = nameDice(qBig, nameBigrams(n))
+    const segs = nameSegments(n)
+    for (const seg of qSegs) if (segs.includes(seg)) s += 0.15
+    if (n.startsWith(q) || q.startsWith(n)) s += 0.2
+    if (s >= 0.4) scored.push({ s: Math.round(s * 1000) / 1000, r })
+  }
+  return scored.sort((a, b) => b.s - a.s || a.r.path.localeCompare(b.r.path) || a.r.line - b.r.line).slice(0, limit).map((x) => x.r)
 }
 
 /** Symbols whose slice can stand in for a body: code declarations, not
@@ -113,12 +164,16 @@ export function normPath(p) {
 }
 
 export class MemoryPages {
-  constructor({ store, root }) {
+  constructor({ store, root, selfHeal = true }) {
     this.store = store
     this.root = path.resolve(root)
     // Serve-time staleness detection (compare store vs disk). Set to false to
     // disable (`--no-stale` / MEMAI_NO_STALE=1 on the CLI).
     this.staleCheck = true
+    // Serve-time self-heal: re-distil a stale file when it is the direct serve
+    // target (`--no-self-heal` / MEMAI_NO_SELF_HEAL=1 on the CLI, read-only
+    // stores fall back on their own).
+    this.selfHeal = selfHeal
   }
 
   // ------------------------------------------------------------- indexing ---
@@ -175,16 +230,58 @@ export class MemoryPages {
     return { stale: false, staleNote: '' }
   }
 
+  // ------------------------------------------------------------ self-heal ---
+
+  /**
+   * Serve-time self-heal: when `row`'s file changed on disk since the index,
+   * re-distil it in-process (indexFiles also rebuilds card/map and records the
+   * version) so the reply is fresh instead of a [STALE] pointer that costs the
+   * agent another full-context request. Returns the fresh row, or null when
+   * nothing changed / healing is impossible (read-only store, missing file) —
+   * the caller then serves the stored page with its honest [STALE] label.
+   */
+  _healFile(row) {
+    if (!row || this.staleCheck === false || this.selfHeal === false) return null
+    try {
+      if (this._diskDiff(row) !== 'changed') return null
+      indexFiles(this.store, { root: this.root, paths: [row.path] })
+      return this.store.getFile(row.path) ?? null
+    } catch { return null } // unwritable store etc. -> stale serve as before
+  }
+
+  /**
+   * Bounded stale sweep for total misses: a lookup that finds nothing may have
+   * been caused by an unindexed edit, so heal up to `cap` changed files and let
+   * the caller retry once. Returns the number healed (0 = the index was clean,
+   * the miss is a real miss rather than staleness).
+   */
+  _healChangedFiles(cap = 10) {
+    if (this.staleCheck === false || this.selfHeal === false) return 0
+    const scan = this._staleScan()
+    if (!scan || !scan.changed) return 0
+    let healed = 0
+    for (const row of this.store.allFiles()) {
+      if (healed >= cap) break
+      try { if (this._diskDiff(row, { quick: true }) !== 'changed') continue } catch { continue }
+      if (this._healFile(row)) healed++
+    }
+    return healed
+  }
+
   // --------------------------------------------------------------- paging ---
 
   resolve(pageId, { budget = DEFAULTS.get } = {}) {
-    const page = this.store.getPage(pageId)
+    // `let`: a self-heal may re-read a fresher version of a file page.
+    let page = this.store.getPage(pageId)
     if (!page) return { ok: false, error: `no such page: ${pageId}`, pageId, tokens: 0 }
     const version = page.version_hash.slice(0, 8)
     let stale = null
     let staleNote = ''
     if (this.staleCheck !== false) {
       if (page.id.startsWith('file:')) {
+        const row = this.store.getFile(page.id.slice(5))
+        // Direct serve target: heal first, then re-read the page it produced.
+        if (row && this._healFile(row)) page = this.store.getPage(page.id) ?? page
         const s = this._fileStale(this.store.getFile(page.id.slice(5)))
         if (s) { stale = s.stale; staleNote = s.staleNote }
       } else if (page.id === 'project.card' || page.id === 'project.map') {
@@ -336,16 +433,18 @@ export class MemoryPages {
   // ---------------------------------------------------------------- fault ---
 
   /** Demand-page one slice: symbol name, path#symbol, path:line, or path page. `--deep` adds one-hop context. */
-  fault(target, { budget = DEFAULTS.fault, deep = false } = {}) {
+  fault(target, { budget, deep = false } = {}) {
     // Batch: `fault a,b,c` answers several symbols in one model turn. Each
     // slice gets an equal share of the budget (never below 200 tokens).
+    // Batch slices keep an explicit share — no per-slice auto-complete.
     if (typeof target === 'string' && target.includes(',')) {
       const parts = target.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5)
       if (parts.length > 1) {
-        const each = Math.max(200, Math.floor(budget / parts.length))
+        const total = budget ?? DEFAULTS.fault
+        const each = Math.max(200, Math.floor(total / parts.length))
         const results = parts.map((p) => this.fault(p, { budget: each, deep }))
         return {
-          ok: results.every((r) => r.ok), batch: true, results, budget,
+          ok: results.every((r) => r.ok), batch: true, results, budget: total,
           tokens: results.reduce((a, r) => a + (r.tokens || 0), 0),
           text: results.map((r) => r.text ?? `# ${r.error}`).join('\n\n'),
         }
@@ -367,9 +466,10 @@ export class MemoryPages {
 
   _findFile(p) {
     const exact = this.store.getFile(p)
-    if (exact) return exact
+    if (exact) return this._healFile(exact) ?? exact
     const rows = this.store.all('SELECT * FROM files WHERE path LIKE ? ESCAPE \'\\\' ORDER BY length(path) LIMIT 5', `%${p.replace(/[%_\\]/g, (c) => `\\${c}`)}`)
-    return rows.length === 1 ? rows[0] : null
+    if (rows.length !== 1) return null
+    return this._healFile(rows[0]) ?? rows[0]
   }
 
   /**
@@ -426,20 +526,46 @@ export class MemoryPages {
     return { callees, callers }
   }
 
+  /** A miss with information: the nearest indexed names (did-you-mean) so the
+   *  next call lands instead of the agent guessing again. Still ok:false. */
+  _missReply(name, wantedPath) {
+    const suggestions = suggestSymbols(name, this.store.allSymbolNames())
+      .map((s) => ({ name: s.name, path: s.path, line: s.line, kind: s.kind }))
+    const lines = [`# fault ${name}${wantedPath ? ` in ${wantedPath}` : ''} — no match`]
+    if (suggestions.length) lines.push(`# did you mean: ${suggestions.map((s) => `${s.name} (${s.path}:${s.line})`).join(', ')}`)
+    return {
+      ok: false,
+      error: wantedPath ? `symbol ${name} not found in ${wantedPath}` : `symbol not found: ${name}`,
+      ...(suggestions.length ? { suggestions } : {}),
+      tokens: estTokens(lines.join('\n')),
+      text: lines.join('\n'),
+    }
+  }
+
   _faultSymbol(name, wantedPath, { budget, deep = false }) {
     let candidates
     if (wantedPath) {
       const f = this._findFile(wantedPath)
       if (!f) return { ok: false, error: `no such file: ${wantedPath}`, tokens: 0 }
       candidates = this.store.symbolsForPage(f.page_id).filter((s) => s.lname === name.toLowerCase() || s.name === name)
-      if (!candidates.length) {
-        return { ok: false, error: `symbol ${name} not found in ${f.path}; try query ${name}`, tokens: 0, candidates: this.store.symbolSearch(name, { limit: 3 }) }
-      }
+      if (!candidates.length) return this._missReply(name, wantedPath)
     } else {
       candidates = this.store.symbolSearch(name, { limit: 8 })
-      if (!candidates.length) return { ok: false, error: `symbol not found: ${name}`, tokens: 0 }
+      // A total miss may be staleness (the symbol was just written): heal the
+      // changed files once, then retry before giving up.
+      if (!candidates.length && this._healChangedFiles()) {
+        candidates = this.store.symbolSearch(name, { limit: 8 })
+      }
+      if (!candidates.length) return this._missReply(name, null)
     }
-    const best = candidates[0]
+    let best = candidates[0]
+    // Direct serve target: heal the file before slicing so stale line numbers
+    // cannot cut the wrong span, then re-resolve the symbol on the fresh page.
+    if (this._healFile(this.store.getFile(best.path))) {
+      const fresh = this.store.symbolsForPage(`file:${best.path}`)
+        .filter((s) => s.name === best.name || s.lname === best.name.toLowerCase())
+      if (fresh.length) { candidates = fresh; best = fresh[0] }
+    }
     const pageId = `file:${best.path}`
     let buf
     try { buf = fs.readFileSync(path.join(this.root, best.path)) } catch { return { ok: false, error: `file vanished from disk: ${best.path} — re-index`, tokens: 0 } }
@@ -468,18 +594,19 @@ export class MemoryPages {
       }
       if (deepLines.length) bodyText = `${code}\n${deepLines.join('\n')}`
     }
+    const eff = effectiveFaultBudget(budget, bodyText)
     const header = (body) =>
-      `# fault ${best.name} (${best.kind}) ${best.path}:${startLine}-${sl.end}  ${sl.end - sl.start}L  tokens=${body.tokens}/${budget}` +
+      `# fault ${best.name} (${best.kind}) ${best.path}:${startLine}-${sl.end}  ${sl.end - sl.start}L  tokens=${body.tokens}/${eff}` +
       (body.truncated ? `  (truncated: ${body.omittedLines ?? '?'} more lines)` : capped ? `  (head of ${best.name}; slice capped at 220 lines — the symbol's end was not verified)` : '  (complete)') +
       (stale ? '  [STALE: file changed since index — lines approximate]' : '') +
       (candidates.length > 1 ? `  (+${candidates.length - 1} other match${candidates.length > 2 ? 'es' : ''}: ${candidates.slice(1, 3).map((c) => `${c.path}:${c.line}`).join(', ')})` : '') +
       `\n# file page: get file:${best.path}`
-    const r = fitWithHeader(bodyText, budget, header)
+    const r = fitWithHeader(bodyText, eff, header)
     return {
       ok: true, target: name, mode: 'symbol', symbol: best.name, kind: best.kind, path: best.path, line: startLine, lineEnd: sl.end,
       lines: sl.end - sl.start, stale,
       deep: deepInfo ? { callees: deepInfo.callees.map((c) => ({ path: c.path, line: c.line, name: c.name, kind: c.kind })), callers: deepInfo.callers.map((c) => ({ path: c.path, line: c.line, name: c.name, kind: c.kind })) } : undefined,
-      tokens: r.tokens, budget, truncated: r.truncated || capped, text: r.text,
+      tokens: r.tokens, budget: eff, truncated: r.truncated || capped, text: r.text,
       also: candidates.slice(1, 4).map((c) => `${c.path}:${c.line}`),
     }
   }
@@ -513,13 +640,15 @@ export class MemoryPages {
       const whole = lines.slice(encSlice.start, encSlice.end).join('\n')
       const reqNote = line > enc.line ? `  (requested line ${line})` : ''
       const wholeMark = capped ? `(head of ${enc.name}; slice capped at 220 lines — the symbol's end was not verified)` : '(complete)'
-      const rWhole = fitWithHeader(whole, budget, (b) =>
-        `# fault ${enc.name} (${enc.kind}) ${f.path}:${enc.line}-${encSlice.end}  ${encSlice.end - encSlice.start}L  tokens=${b.tokens}/${budget}  ${wholeMark}${staleNote}${reqNote}`)
+      const eff = effectiveFaultBudget(budget, whole)
+      const rWhole = fitWithHeader(whole, eff, (b) =>
+        `# fault ${enc.name} (${enc.kind}) ${f.path}:${enc.line}-${encSlice.end}  ${encSlice.end - encSlice.start}L  tokens=${b.tokens}/${eff}  ${wholeMark}${staleNote}${reqNote}`)
       if (!rWhole.truncated) {
-        return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: enc.line, lineEnd: encSlice.end, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rWhole.tokens, budget, truncated: capped, text: rWhole.text }
+        return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: enc.line, lineEnd: encSlice.end, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rWhole.tokens, budget: eff, truncated: capped, text: rWhole.text }
       }
       const restText = lines.slice(line - 1, encSlice.end).map((l, i) => `${line + i}| ${l}`).join('\n')
-      const rRest = fitWithHeader(restText, budget, (b) => {
+      const effRest = effectiveFaultBudget(budget, restText)
+      const rRest = fitWithHeader(restText, effRest, (b) => {
         const shownEnd = b.truncated ? lastShownLine(b.text) ?? line : encSlice.end
         const label = capped
           ? b.truncated
@@ -528,12 +657,13 @@ export class MemoryPages {
           : b.truncated
             ? `(truncated: ${encSlice.end - shownEnd} more lines of ${enc.name}, which ends at ${encSlice.end})`
             : `(rest of ${enc.name}; starts at ${enc.line})`
-        return `# fault ${f.path}:${line}  showing ${line}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${budget}  ${label}${staleNote}`
+        return `# fault ${f.path}:${line}  showing ${line}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${effRest}  ${label}${staleNote}`
       })
       const shownEnd = rRest.truncated ? lastShownLine(rRest.text) ?? line : encSlice.end
-      return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line, lineEnd: shownEnd, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rRest.tokens, budget, truncated: rRest.truncated || capped, text: rRest.text }
+      return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line, lineEnd: shownEnd, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rRest.tokens, budget: effRest, truncated: rRest.truncated || capped, text: rRest.text }
     }
     // Not inside a symbol: the historical 60-line window.
+    const effWin = budget ?? DEFAULTS.fault
     const from = Math.max(0, line - 1)
     const to = Math.min(lines.length, from + 60)
     let contName = null
@@ -546,14 +676,14 @@ export class MemoryPages {
       if (sl.end > to && sym.line > contLine) { contName = sym.name; contEnd = sl.end; contLine = sym.line }
     }
     const code = lines.slice(from, to).map((l, i) => `${from + i + 1}| ${l}`).join('\n')
-    const r = fitWithHeader(code, budget, (b) => {
+    const r = fitWithHeader(code, effWin, (b) => {
       const shownEnd = b.truncated ? lastShownLine(b.text) ?? (from + 1) : to
       let label = b.truncated ? `(truncated: ${to - shownEnd} more lines of this window)` : '(window)'
       if (!b.truncated && contName) label += `  (${contName} continues to ${contEnd})`
-      return `# fault ${f.path}:${line}  showing ${from + 1}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${budget}  ${label}${staleNote}`
+      return `# fault ${f.path}:${line}  showing ${from + 1}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${effWin}  ${label}${staleNote}`
     })
     const shownEnd = r.truncated ? lastShownLine(r.text) ?? (from + 1) : to
-    return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: from + 1, lineEnd: shownEnd, requestedLine: line, stale, tokens: r.tokens, budget, truncated: r.truncated, text: r.text }
+    return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: from + 1, lineEnd: shownEnd, requestedLine: line, stale, tokens: r.tokens, budget: effWin, truncated: r.truncated, text: r.text }
   }
 
   // ---------------------------------------------------------------- query ---
@@ -650,15 +780,24 @@ export class MemoryPages {
     // Fetch a k-independent pool: page hits are re-scored below, so truncating
     // at k*2 beforehand would make the *set* of hits depend on k (a page could
     // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
-    for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8) })) {
-      push({ pageId: `file:${s.path}`, kind: 'symbol', path: s.path, symbol: s.name, symbolKind: s.kind, line: s.line, snippet: s.signature, score: s.score })
-    }
-    for (const p of this.store.searchPages(q, { limit: Math.max(40, k * 8) })) {
-      if (kind && !p.pageId.startsWith(kind)) continue
-      if (p.pageId.startsWith('file:')) {
-        push({ pageId: p.pageId, kind: 'page', path: p.path, symbol: null, line: null, snippet: p.snippet, score: pageScore(p.path, terms) })
+    // Fetch a k-independent pool: page hits are re-scored below, so truncating
+    // at k*2 beforehand would make the *set* of hits depend on k (a page could
+    // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
+    const gatherIndex = () => {
+      for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8) })) {
+        push({ pageId: `file:${s.path}`, kind: 'symbol', path: s.path, symbol: s.name, symbolKind: s.kind, line: s.line, snippet: s.signature, score: s.score })
+      }
+      for (const p of this.store.searchPages(q, { limit: Math.max(40, k * 8) })) {
+        if (kind && !p.pageId.startsWith(kind)) continue
+        if (p.pageId.startsWith('file:')) {
+          push({ pageId: p.pageId, kind: 'page', path: p.path, symbol: null, line: null, snippet: p.snippet, score: pageScore(p.path, terms) })
+        }
       }
     }
+    gatherIndex()
+    // Zero hits may be staleness (the code was just written): heal the changed
+    // files once and retry before falling through to the ripgrep pass.
+    if (!hits.length && this._healChangedFiles()) gatherIndex()
     let rgNote = null
     // A body-only string (error text, literal) is invisible to the signature
     // index. When the index finds nothing, run the existing ripgrep pass
@@ -696,6 +835,20 @@ export class MemoryPages {
     const lines = [`# query "${q}" — ${top.length} hit${top.length === 1 ? '' : 's'} (use fault <symbol> or get <pageId>)`]
     for (const h of top) {
       lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}`)
+    }
+    // Miss facts: which query terms matched nothing (so the agent can rephrase
+    // the right half), and — on a total miss — the nearest indexed names.
+    const matched = new Set()
+    for (const h of hits) {
+      const hay = `${h.path ?? ''} ${h.symbol ?? ''} ${h.snippet ?? ''}`.toLowerCase()
+      for (const t of terms) if (!matched.has(t) && hay.includes(t)) matched.add(t)
+    }
+    const unmatchedTerms = terms.filter((t) => !matched.has(t))
+    if (top.length && unmatchedTerms.length) lines.push(`# terms with no match: ${unmatchedTerms.join(', ')}`)
+    if (!top.length) {
+      lines.push(`# no hits — terms with no match: ${terms.join(', ') || q}`)
+      const sugg = suggestSymbols(q, this.store.allSymbolNames())
+      if (sugg.length) lines.push(`# closest symbols: ${sugg.map((s) => `${s.name} (${s.path})`).join(', ')}`)
     }
     if (!top.length) lines.push('(no hits — try a broader term or `map`)')
     if (rgNote) lines.push(`(${rgNote})`)
@@ -754,7 +907,7 @@ export class MemoryPages {
         }
       }
     }
-    return { ok: true, query: q, hits: top, count: top.length, rgNote, body: body ? bodySection : undefined, tokens, budget, truncated: r.truncated, text }
+    return { ok: true, query: q, hits: top, count: top.length, rgNote, unmatchedTerms, body: body ? bodySection : undefined, tokens, budget, truncated: r.truncated, text }
   }
 
   // ---------------------------------------------------------------- graph ---

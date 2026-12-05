@@ -1,6 +1,6 @@
 // Thin agent-callable CLI. Designed for bash/tool use from a coding agent:
-// JSON on stdout, a `tokens` field on EVERY response, hard token budgets, and
-// no file bodies unless explicitly demand-paged.
+// text on stdout (--json for the machine envelope), a `tokens` field on EVERY
+// response, hard token budgets, and no file bodies unless demand-paged.
 //
 //   node src/cli.mjs <command> [args] [--flags]
 //
@@ -11,7 +11,7 @@ import { MemoryStore } from './store.mjs'
 import { MemoryPages, DEFAULTS } from './page.mjs'
 import { estTokens } from './tokens.mjs'
 
-export const VERSION = '0.12.0'
+export const VERSION = '0.13.0'
 
 const HELP = `MemAi CLI  (tokens are the currency; every response has a token count)
 
@@ -50,7 +50,7 @@ const HELP = `MemAi CLI  (tokens are the currency; every response has a token co
   edit <pageId> <body> [--agent A]       stage a COW delta (does not mutate page)
   merge <pageId> [--agent A]             assemble pending edits -> new page version
 
-global flags: --root DIR  --db FILE  --text  --cpt N (chars/token)  --json (default)
+global flags: --root DIR  --db FILE  --json (text is the default)  --cpt N (chars/token)
               --read-only (never create a store; error if missing)  --no-stale (skip disk staleness checks)
 
 Examples:
@@ -64,7 +64,7 @@ Examples:
 // Flags that are pure switches: they never consume the next token as a value,
 // so `graph --shortest <a> <b>` and `query --rg <terms>` parse correctly.
 const BOOLEAN_FLAGS = new Set([
-  'json', 'text', 'force', 'no-stale', 'read-only', 'rg', 'deep', 'stats',
+  'json', 'text', 'force', 'no-stale', 'no-self-heal', 'read-only', 'rg', 'deep', 'stats',
   'last', 'checkpoint', 'shortest', 'no-card', 'global', 'link', 'md', 'purge', 'missing-only',
   'body',
 ])
@@ -94,6 +94,7 @@ function open(flags) {
   const root = store.getMeta('root') ? path.resolve(store.getMeta('root')) : cwd
   const pages = new MemoryPages({ store, root })
   pages.staleCheck = !(flags['no-stale'] || process.env.MEMAI_NO_STALE === '1')
+  pages.selfHeal = !(flags['no-self-heal'] || process.env.MEMAI_NO_SELF_HEAL === '1')
   return { store, pages, root, dbPath, readOnly }
 }
 
@@ -185,7 +186,10 @@ export async function run(argv, { env = null } = {}) {
       case 'fault': {
         const target = positional.slice(1).join(' ')
         if (!target) return { ok: false, cmd, error: 'usage: fault <symbol|path#symbol|path:line|path> [--deep]', tokens: 0 }
-        return { ok: true, cmd, ...pages.fault(target, { budget: num(flags.budget, DEFAULTS.fault), deep: !!flags.deep }) }
+        // An absent --budget stays undefined so the server-side auto-complete
+        // (whole symbol up to the 2,500 cap) can apply.
+        const budget = flags.budget === undefined || flags.budget === true ? undefined : Number(flags.budget)
+        return { ok: true, cmd, ...pages.fault(target, { budget, deep: !!flags.deep }) }
       }
       case 'miss': {
         if (flags.stats) return { ok: true, cmd, ...pages.missStats({ budget: num(flags.budget, 400) }) }
@@ -227,15 +231,17 @@ export async function run(argv, { env = null } = {}) {
   }
 }
 
-/** Render a CLI result envelope: JSON by default, text with --text. */
+/** Render a CLI result envelope: text by default, --json for the machine envelope. */
 export function render(result, flags = {}) {
+  // Text is the default: it is what the model ingests, and the JSON envelope
+  // measured 1.1-3.1x larger in the byte probe. `--json` opts back into the
+  // machine envelope; commands without a text payload always return JSON.
   // `tokens` always measures the thing the model will ingest: the text payload
   // when the command returns one, otherwise the JSON payload. The JSON envelope
   // itself is transport and may be larger; a tool wrapper should forward `text`.
   const payloadTokens = result.tokens ?? estTokens(JSON.stringify({ ...result, tokens: undefined }))
   const out = { ...result, tokens: payloadTokens }
-  if (flags.text || flags.t) {
-    if (result.text) return `# tokens: ${payloadTokens}\n${result.text}`
-  }
+  if (flags.json) return JSON.stringify(out)
+  if (result.text) return `# tokens: ${payloadTokens}\n${result.text}`
   return JSON.stringify(out)
 }

@@ -17,7 +17,7 @@ test.after(() => {
 })
 
 /** An indexed corpus fixture; returns { root, pages } with the store left open. */
-async function indexedProject() {
+async function indexedProject({ selfHeal } = {}) {
   const dir = tempDir()
   cleanup.push(dir)
   const root = path.join(dir, 'project')
@@ -26,7 +26,7 @@ async function indexedProject() {
   const dbPath = path.join(root, '.memai', 'mem.db')
   const store = new MemoryStore({ dbPath, root })
   store.setMeta('root', root)
-  const pages = new MemoryPages({ store, root })
+  const pages = new MemoryPages({ store, root, ...(selfHeal === undefined ? {} : { selfHeal }) })
   await pages.index({ maxFiles: 500 })
   return { root, store, pages }
 }
@@ -61,27 +61,31 @@ test('query marks hits stale after an edit and clean before', async () => {
   } finally { store.close() }
 })
 
-test('get file:<path> reports stale in reply and header; card/map scan the corpus', async () => {
+test('get file:<path> self-heals; card/map keep the corpus scan', async () => {
   const { root, store, pages } = await indexedProject()
   try {
-    const clean = pages.get('file:src/auth.js')
-    assert.equal(clean.stale, false)
-
     touch(root, path.join('src', 'auth.js'))
 
-    const dirty = pages.get('file:src/auth.js')
-    assert.equal(dirty.stale, true)
-    assert.match(dirty.text, /STALE: file changed on disk/)
-
+    // card/map never heal: the corpus-level scan stays honest until an index runs.
     const card = pages.card()
     assert.equal(card.stale, true)
     assert.match(card.text, /STALE: 1 changed/)
     assert.match(card.text, /of \d+ files/)
 
-    // Removing a file from disk is staleness too.
-    fs.rmSync(path.join(root, 'src', 'billing.js'))
+    // get is a direct serve target: it heals the file and serves fresh.
+    const healed = pages.get('file:src/auth.js')
+    assert.equal(healed.stale, false)
+    assert.ok(!healed.text.includes('STALE'))
     const card2 = pages.card()
-    assert.match(card2.text, /1 missing/)
+    assert.equal(card2.stale, false)
+
+    // Removing a file from disk is staleness too (nothing to heal).
+    fs.rmSync(path.join(root, 'src', 'billing.js'))
+    const card3 = pages.card()
+    assert.match(card3.text, /1 missing/)
+    const gone = pages.get('file:src/billing.js')
+    assert.equal(gone.stale, true)
+    assert.match(gone.text, /STALE: file missing on disk/)
   } finally { store.close() }
 })
 
@@ -121,9 +125,11 @@ test('fault symbol reply carries lineEnd + stale; header range is structured', a
     assert.ok(slice.includes('return token.split'))
 
     touch(root, path.join('src', 'auth.js'))
+    // A direct serve heals the file instead of labelling it stale.
     const f2 = pages.fault('verifyToken')
-    assert.equal(f2.stale, true)
-    assert.match(f2.text, /STALE: file changed since index/)
+    assert.equal(f2.stale, false)
+    assert.ok(!f2.text.includes('STALE'))
+    assert.equal(f2.line, f.line)
   } finally { store.close() }
 })
 
@@ -263,8 +269,8 @@ test('fault path:line on a markdown file stays a window', async () => {
   } finally { store.close() }
 })
 
-test('fault path:line after an unindexed edit degrades to a stale window', async () => {
-  const { root, store, pages } = await indexedProject()
+test('fault path:line with selfHeal:false degrades to a stale window', async () => {
+  const { root, store, pages } = await indexedProject({ selfHeal: false })
   try {
     const file = path.join(root, 'src', 'auth.js')
     fs.writeFileSync(file, '// shifted\n// shifted\n' + fs.readFileSync(file, 'utf8'))
@@ -277,7 +283,7 @@ test('fault path:line after an unindexed edit degrades to a stale window', async
 
 test('--read-only never creates a store on a store-less project', async () => {
   const root = emptyProject()
-  const res = await runNode([SELF.bin, 'query', 'anything', '--read-only', '--root', root], { cwd: root })
+  const res = await runNode([SELF.bin, 'query', 'anything', '--read-only', '--json', '--root', root], { cwd: root })
   assert.equal(res.code, 1, `expected exit 1, stderr: ${res.stderr}`)
   const parsed = JSON.parse(res.stdout.trim())
   assert.equal(parsed.ok, false)
@@ -293,7 +299,7 @@ test('--read-only still serves an existing store', async () => {
   fs.mkdirSync(root, { recursive: true })
   makeCorpus(root)
   await indexPath(root)
-  const res = await runNode([SELF.bin, 'query', 'verifyToken', '--read-only', '--root', root], { cwd: root })
+  const res = await runNode([SELF.bin, 'query', 'verifyToken', '--read-only', '--json', '--root', root], { cwd: root })
   assert.equal(res.code, 0, res.stderr)
   const parsed = JSON.parse(res.stdout.trim())
   assert.equal(parsed.ok, true)

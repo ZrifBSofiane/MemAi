@@ -44,7 +44,7 @@ export const INSTRUCTIONS = [
   'MemAi is this repository\'s local, token-budgeted memory (SQLite in .memai/, no network).',
   'At session start call the `mem` tool once with {"op":"card"} (~200 tokens); it lists the stack, commands, entrypoints and the paging protocol.',
   'Then page in only what you need: {"op":"query","q":"terms"} to locate symbols, {"op":"fault","target":"symbol"} for one body slice, {"op":"get","pageId":"file:<path>"} for a file\'s signatures.',
-  'On resume use {"op":"diff","since":"<version>"} instead of re-reading changed files, and {"op":"index"} after edits (local, 0 model tokens).',
+  'On resume use {"op":"diff","since":"<version>"} instead of re-reading changed files; the PostToolUse hook and the watch daemon keep the index fresh, {"op":"index"} is the manual fallback.',
   'Other agents share the store: {"op":"note"}, {"op":"post"}, {"op":"inbox"}.',
   'Prefer a fault over reading a whole file, and skip MemAi for a single file under ~1.3 KB (~346 tokens): a plain read is cheaper.',
 ].join(' ')
@@ -55,7 +55,11 @@ const clampInt = (value, fallback, lo, hi) => {
   if (!Number.isFinite(n)) return fallback
   return Math.max(lo, Math.min(hi, Math.trunc(n)))
 }
-const budgetFor = (op, args) => clampInt(args.budget, DEFAULT_BUDGET[op] ?? 900, 1, MAX_BUDGET[op] ?? 4000)
+// An absent budget stays undefined so library defaults apply — for fault that
+// means auto-complete: a whole symbol up to FAULT_AUTO_MAX comes back complete.
+const budgetFor = (op, args) => (args.budget === undefined || args.budget === null
+  ? undefined
+  : clampInt(args.budget, DEFAULT_BUDGET[op] ?? 900, 1, MAX_BUDGET[op] ?? 4000))
 const str = (v) => (typeof v === 'string' ? v.trim() : '')
 
 // ---------------------------------------------------------------------------
@@ -141,7 +145,7 @@ const granularSpec = [
   },
   {
     name: 'mem_fault', op: 'fault', title: 'MemAi: page one slice',
-    description: `Demand-page exactly one symbol body / line range / file page under a token budget; deep: true appends callees and best-effort callers. Comma-separated targets batch several slices into one call. This is the default way to read code: prefer it over reading whole files. ${WHEN_NOT_USE} If you need the whole file anyway, read it directly.`,
+    description: `Demand-page exactly one symbol body / line range / file page; deep: true appends callees and best-effort callers. With no budget a whole symbol up to 2,500 tokens is returned complete — pass a budget only for a deliberately small slice. Comma-separated targets batch several slices into one call. This is the default way to read code: prefer it over reading whole files. ${WHEN_NOT_USE} If you need the whole file anyway, read it directly.`,
     inputSchema: { type: 'object', properties: { target: { type: 'string' }, deep: { type: 'boolean' }, budget: { type: 'integer', minimum: 1, maximum: 2500 } }, required: ['target'], additionalProperties: false },
   },
   {

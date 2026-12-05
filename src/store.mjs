@@ -353,6 +353,19 @@ export class MemoryStore {
     return scored.slice(0, limit)
   }
   symbolsForPage(pageId) { return this.all('SELECT * FROM symbols WHERE page_id = ? ORDER BY line', pageId) }
+  /** Every faultable symbol, deduped by lowercased name, first location wins —
+   *  the did-you-mean input for miss replies. */
+  allSymbolNames() {
+    const rows = this.all("SELECT name, lname, path, kind, line FROM symbols WHERE kind NOT IN ('heading', 'key') ORDER BY lname, line")
+    const seen = new Set()
+    const out = []
+    for (const r of rows) {
+      if (seen.has(r.lname)) continue
+      seen.add(r.lname)
+      out.push(r)
+    }
+    return out
+  }
   importsForFile(p) { return this.all('SELECT module FROM imports WHERE page_id = ? ORDER BY module', `file:${p}`).map((r) => r.module) }
 
   // ------------------------------------------------------------- misses ---
