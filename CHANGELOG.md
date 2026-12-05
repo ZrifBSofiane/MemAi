@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] — 2026-12-05
+
+Same discipline as every round: gate first, ship only what passes, record what
+does not (`bench/NEGATIVE-body-pick-2.md`,
+`bench/EVAL-0.14.0-residuals.md`).
+
+### Added
+
+- **`query --body` candidates.** The body reply now names the next-best symbol
+  candidates (≤5, spread across files, each with path) beside the body, so a
+  wrong pick costs one bounded fault instead of another query. Measured on
+  fresh-index arms (0 pick diffs vs 0.13.0 — identical scorer, pool and sort):
+  13/18 extended-set wrong picks bounded at one fault, all 5 shipped-set wrong
+  picks bounded → 12/12 shipped fixtures within two calls. Cost: candidates
+  ride on every body reply (the model cannot self-certify a pick), median
+  371 → 389 tokens (+4.8%), total +8.1% — against a saved re-query on each
+  bounded miss.
+- **`query --body` no-evidence floor.** A pick with zero name/signature/
+  preferred evidence now answers `body: none` with the manual next call
+  instead of serving pool-order junk.
+- **Stop hook writes the handoff.** `memai hook stop` now records the
+  checkpoint *and* auto-assembles the handoff pack to `.memai/handoff.md` —
+  zero model calls at session end (120 days of telemetry showed the model
+  never once called `pack`).
+
+### Changed
+
+- Project card protocol line states the current fault budget (≤1200 tok with
+  the 2500 auto-complete; the `≤600` wording predated 0.9.0).
+- Instruction surfaces updated for both behaviour changes (init instruction
+  block, zcode adapter AGENTS.md, the portable skill, MCP `mem_query` schema).
+
+### Discarded (measured, not shipped)
+
+- The `query --body` scoring retry (segmented names, stemming, path evidence,
+  head-noun fit, rank-as-tie-break): peaked at 31/40 extended top-1 and 12/12
+  shipped top-1, but regressed 3 baseline-correct fixtures (2 structural:
+  graph-intent, body-vocabulary) → discarded under the 0-right→wrong bound.
+  Full trail and the updated future-attempt catalogue in
+  `bench/NEGATIVE-body-pick-2.md`.
+- FTS gather floor 40 → 64: +1 ranking miss but one hit→miss flip and hybrid
+  MRR 0.58 → 0.56 → reverted; documents that the query pool's k-independence
+  is partial (`bench/EVAL-0.14.0-residuals.md`).
+
 ## [0.13.0] — 2026-12-05
 
 Every lever in this release removes a model-issued call or makes the first

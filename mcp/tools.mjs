@@ -81,7 +81,7 @@ function memInputSchema() {
       q: { type: 'string', description: 'query: search terms or a symbol name. miss: the query that failed.' },
       k: { type: 'integer', minimum: 1, maximum: 20, description: 'query: number of ranked hits (default 5).' },
       rg: { type: 'boolean', description: 'query: also union a ripgrep pass over file bodies (ground-truth net for content the index does not page).' },
-      body: { type: 'boolean', description: 'query: also return the top symbol body in the same call — locate and read in one model turn.' },
+      body: { type: 'boolean', description: 'query: also return the top symbol body in the same call — locate and read in one model turn. The reply names next-best candidates, so correcting a wrong pick costs one fault.' },
       deep: { type: 'boolean', description: 'fault/query: append one-hop callees + callers.' },
       foundBy: { type: 'string', description: 'miss: which tool found it (rg | grep | manual).' },
       hitPath: { type: 'string', description: 'miss: where it was found (path or page id).' },
@@ -140,7 +140,7 @@ const granularSpec = [
   },
   {
     name: 'mem_query', op: 'query', title: 'MemAi: ranked search',
-    description: 'Ranked symbol/page hits with snippets, no bodies (default ~65 tokens); rg: true unions a ripgrep body sweep for content the index does not page; body: true also returns the top symbol body — locate and read in one call. Use to locate a symbol or feature, then fetch the winner with mem_fault. Do not run many tiny queries instead of one full read.',
+    description: 'Ranked symbol/page hits with snippets, no bodies (default ~65 tokens); rg: true unions a ripgrep body sweep for content the index does not page; body: true also returns the top symbol body with next-best candidates beside it — locate and read in one call, and a wrong pick costs one fault. Use to locate a symbol or feature, then fetch the winner with mem_fault. Do not run many tiny queries instead of one full read.',
     inputSchema: { type: 'object', properties: { q: { type: 'string' }, k: { type: 'integer', minimum: 1, maximum: 20 }, rg: { type: 'boolean' }, body: { type: 'boolean' }, budget: { type: 'integer', minimum: 1, maximum: 1200 } }, required: ['q'], additionalProperties: false },
   },
   {

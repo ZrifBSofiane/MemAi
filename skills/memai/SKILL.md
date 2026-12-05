@@ -4,7 +4,7 @@ description: Use MemAi's paged memory in a repository with a .memai store instea
 license: MIT
 compatibility: Requires a project with a MemAi store (`memai init`, Node >= 22.13) and either the `mem` MCP tool or the `memai` CLI on PATH. Local-only; no network. Works in Agent Skills clients including Claude Code, OpenCode, Codex, ZCode, DSH and generic SKILL.md hosts.
 metadata:
-  version: "0.13.0"
+  version: "0.14.0"
   docs: https://github.com/ZrifBSofiane/MemAi
   pager: .memai/mem.db
 ---
@@ -29,7 +29,7 @@ the alternative is reading whole files into context.
 - You want a file's surface without its body: `get file:<path>` returns signatures.
 - You are resuming after edits or in a new session: `diff --since <version>` lists what changed;
   add `"faults":"<sym>"` (CLI `--faults`) to include the named slices in the same reply.
-  Session-end checkpointing is automatic where a Stop hook is installed (zcode, claude); run
+  Session-end checkpointing is automatic where a Stop hook is installed (zcode, claude): the hook records the checkpoint and writes `.memai/handoff.md` (the handoff pack). Run
   `memai checkpoint` only as the manual fallback — `diff --last` resumes from it, no hash hunting.
 - You need dependency answers ("what breaks if this changes", "who uses this module"): use
   `{"op":"graph","target":"<path|symbol>","depth":2}` (CLI `memai graph`) — importers, imports,
@@ -38,8 +38,9 @@ the alternative is reading whole files into context.
   (CLI `memai affected`) lists every file that transitively imports the target with hop counts;
   `{"op":"graph","target":"<a>","target2":"<b>"}` (CLI `memai graph --shortest a b`) returns the
   BFS shortest import path between two files or symbols. Endpoints can be symbol names.
-- You are handing work to the next agent: assemble one budgeted page with
-  `{"op":"pack","topic":"handoff"}` (CLI `memai pack`) — card + board notes + resume version.
+- You are handing work to the next agent: where a Stop hook is installed the handoff is already on
+  disk as `.memai/handoff.md` (written at session end, zero calls). To assemble or refresh one by
+  hand: `{"op":"pack","topic":"handoff"}` (CLI `memai pack`) — card + board notes + resume version.
   Optionally `--fault "sym1,sym2"` for small slices of hot code.
 - You want to know whether the index can be trusted: `memai eval` over `.memai/eval.json`
   fixtures (recall@k + MRR per mode) and `miss --stats` for organic misses.
@@ -63,7 +64,8 @@ the alternative is reading whole files into context.
 2. **Locate.** `{"op":"query","q":"verify token"}` (CLI: `memai query "verify token"`) returns
    ranked pages and symbols with snippets. Do not read content with `query`; it is a finder.
    Add `"body": true` (CLI `--body`) to get the top symbol's body in the same call — one model
-   turn instead of query + fault. Add `"deep": true` (CLI `--deep`) to include one-hop
+   turn instead of query + fault; the reply names next-best candidates, so correcting a wrong
+   pick costs one fault, not another query. Add `"deep": true` (CLI `--deep`) to include one-hop
    callers/callees with that body. Comma-separated targets batch too: `fault a,b,c`,
    `get file:a.js,file:b.js`.
 3. **Page.** Fetch one slice:
