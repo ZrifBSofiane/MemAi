@@ -2,10 +2,10 @@
   "surfaces": {
     "schema": 1079,
     "instructions": 220,
-    "initBlock": 631,
-    "skillFrontmatter": 220,
+    "initBlock": 659,
+    "skillFrontmatter": 222,
     "card": 287,
-    "total": 2437
+    "total": 2467
   },
   "delivered": [
     {
