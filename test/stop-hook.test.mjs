@@ -34,6 +34,25 @@ test('hook stop records the checkpoint silently; diff --last resumes from it', a
   assert.equal(parsed.ok, true, `diff --last must find the checkpoint: ${parsed.error}`)
 })
 
+test('hook stop auto-assembles the handoff pack with zero model calls', async () => {
+  const dir = tempDir()
+  cleanup.push(dir)
+  const root = path.join(dir, 'project')
+  fs.mkdirSync(root, { recursive: true })
+  makeCorpus(root)
+  await indexPath(root)
+  const stop = await runNode([SELF.bin, 'hook', 'stop', '--root', root], { cwd: root })
+  assert.equal(stop.code, 0, stop.stderr)
+  const handoffPath = path.join(root, '.memai', 'handoff.md')
+  assert.ok(fs.existsSync(handoffPath), 'the handoff pack must be written at session end')
+  const text = fs.readFileSync(handoffPath, 'utf8')
+  assert.match(text, /handoff pack/, 'the file is the handoff pack, not a log')
+  assert.match(text, /resume with: diff --since/, 'the pack carries the resume footer')
+  const diff = await runNode([SELF.bin, 'diff', '--last', '--agent', 'anon', '--json', '--root', root], { cwd: root })
+  const parsed = JSON.parse(diff.stdout.trim())
+  assert.ok(parsed.ok && text.includes(String(parsed.to).slice(0, 12)), `pack footer must match the checkpoint version: ${parsed.to}`)
+})
+
 test('MEMAI_AGENT names the checkpoint the hook records', async () => {
   const dir = tempDir()
   cleanup.push(dir)
@@ -56,6 +75,7 @@ test('hook stop is a silent no-op where there is no store', async () => {
   const stop = await runNode([SELF.bin, 'hook', 'stop', '--root', root], { cwd: root })
   assert.equal(stop.code, 0, 'a store-less project must never fail a session end')
   assert.equal(stop.stdout.trim(), '')
+  assert.ok(!fs.existsSync(path.join(root, '.memai')), 'no store, no handoff file either')
 })
 
 test('zcode and claude config snippets wire the Stop event to hook stop', () => {

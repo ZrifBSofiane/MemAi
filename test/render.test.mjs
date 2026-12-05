@@ -36,6 +36,7 @@ test('card carries the current project version for resume', async () => {
     const card = pages.card()
     const m = card.text.match(/^version: ([0-9a-f]{8})$/m)
     assert.ok(m, `card has no version line:\n${card.text}`)
+    assert.match(card.text, /fault <sym>\s+one symbol body slice, <=1200 tok/, `protocol block must state the current fault budget:\n${card.text}`)
     const d = pages.diff({ since: m[1] })
     assert.equal(d.ok, true, d.error)
     const tiny = pages.card({ budget: 40 })

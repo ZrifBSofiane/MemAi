@@ -780,9 +780,6 @@ export class MemoryPages {
     // Fetch a k-independent pool: page hits are re-scored below, so truncating
     // at k*2 beforehand would make the *set* of hits depend on k (a page could
     // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
-    // Fetch a k-independent pool: page hits are re-scored below, so truncating
-    // at k*2 beforehand would make the *set* of hits depend on k (a page could
-    // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
     const gatherIndex = () => {
       for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8) })) {
         push({ pageId: `file:${s.path}`, kind: 'symbol', path: s.path, symbol: s.name, symbolKind: s.kind, line: s.line, snippet: s.signature, score: s.score })
@@ -893,17 +890,46 @@ export class MemoryPages {
       }
       const pool = (source.length ? source : callables.length ? callables : all).slice()
         .sort((a, b) => score(b) - score(a) || a.path.localeCompare(b.path) || a.line - b.line)
-      const chosen = pool[0]
-      if (!chosen) {
+      // Candidates beside the body (0.14): the pick is unchanged — same scorer,
+      // same pool, same sort — so no baseline-correct pick can regress. The
+      // window spreads across files because recovery is per-file: a wrong pick
+      // now costs one fault instead of another query.
+      const poolScores = new Map(pool.map((s) => [s, score(s)]))
+      if (!pool.length) {
         bodySection = { ok: false, error: 'no symbol hit; use get file:<path> for signatures' }
+      } else if (poolScores.get(pool[0]) <= 0) {
+        // No-evidence floor: a pick with zero name/sig/preferred evidence is
+        // pool-order junk; name the manual next call instead of serving it.
+        bodySection = { ok: false, error: 'no name or path evidence for a body pick; use fault <path#symbol> or get file:<path>' }
       } else {
+        const chosen = pool[0]
+        const candidates = []
+        const seenC = new Set([`${chosen.path}#${chosen.name}`])
+        const perFile = new Map()
+        for (const s of pool.slice(1)) {
+          if (candidates.length >= 5) break
+          if (poolScores.get(s) <= 0) break
+          const key = `${s.path}#${s.name}`
+          if (seenC.has(key)) continue
+          seenC.add(key)
+          const n = perFile.get(s.path) ?? 0
+          if (n >= 2) continue
+          perFile.set(s.path, n + 1)
+          candidates.push({ name: s.name, path: s.path, line: s.line ?? null })
+        }
         const f = this.fault(`${chosen.path}#${chosen.name}`, { budget: DEFAULTS.fault, deep })
         bodySection = f.ok
-          ? { ok: true, target: chosen.name, symbol: chosen.name, path: f.path ?? chosen.path, tokens: f.tokens, text: f.text }
-          : { ok: false, target: chosen.name, error: f.error }
+          ? { ok: true, target: chosen.name, symbol: chosen.name, path: f.path ?? chosen.path, tokens: f.tokens, text: f.text, candidates }
+          : { ok: false, target: chosen.name, error: f.error, candidates }
         if (bodySection.ok) {
           text += `\n\nbody: ${bodySection.symbol} (${bodySection.tokens} tok)\n${bodySection.text}`
           tokens += bodySection.tokens
+        }
+        if (candidates.length) {
+          const list = candidates.map((c) => `${c.name} (${c.path})`).join(' · ')
+          const cl = `candidates: ${list}`
+          text += `\n\n${cl}`
+          tokens += estTokens(cl)
         }
       }
     }

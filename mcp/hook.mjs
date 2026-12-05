@@ -98,10 +98,13 @@ export async function hookIndexFile({ payload = null, root = null, db = null, en
 
 /**
  * Stop hook (`memai hook stop`): record the resume checkpoint the way the CLI's
- * `memai checkpoint` would, so the model never spends a full-context request on
- * session-end bookkeeping. Same agent resolution as the CLI (`--agent` flag >
- * MEMAI_AGENT/MEM_AGENT env > anon). Silent; a problem is logged to stderr and
- * reported, never thrown — a broken session end must never fail a session.
+ * `memai checkpoint` would, and auto-assemble the handoff pack to
+ * `.memai/handoff.md` — the board's `pack` op was never once used by the model
+ * in 120 days of telemetry, so the handoff is assembled here at session end
+ * where zero model calls can see it. Same agent resolution as the CLI
+ * (`--agent` flag > MEMAI_AGENT/MEM_AGENT env > anon). Silent; a problem is
+ * logged to stderr and reported, never thrown — a broken session end must
+ * never fail a session.
  */
 export async function hookCheckpoint({ root = null, db = null, env = process.env, agent = null, cwd = process.cwd() } = {}) {
   const projectRoot = root ? path.resolve(root) : nearestProjectRoot(cwd)
@@ -112,7 +115,18 @@ export async function hookCheckpoint({ root = null, db = null, env = process.env
   try {
     const pages = new MemoryPages({ store, root: projectRoot })
     const r = pages.checkpoint(who)
-    return { ok: true, checkpointed: true, agent: who, version: r.version }
+    let handoff = null
+    try {
+      const pack = pages.pack('handoff', { agent: who })
+      const handoffPath = path.join(projectRoot, '.memai', 'handoff.md')
+      fs.mkdirSync(path.dirname(handoffPath), { recursive: true })
+      fs.writeFileSync(handoffPath, pack.text ?? '')
+      handoff = { path: handoffPath, tokens: pack.tokens }
+    } catch (e) {
+      // The checkpoint stands on its own; a failed pack must not fail the stop.
+      process.stderr.write(`memai hook stop: handoff pack skipped: ${e?.message ?? e}\n`)
+    }
+    return { ok: true, checkpointed: true, agent: who, version: r.version, handoff }
   } finally {
     store.close()
   }

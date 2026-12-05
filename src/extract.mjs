@@ -437,7 +437,7 @@ export function renderProjectCard({ root, files, records, version, commands, ent
   lines.push('  map            symbol map of every file, <=3500 tok')
   lines.push('  query <q>      5 ranked page/page hits (~60 tok each)')
   lines.push('  get file:<p>   per-file signatures, <=1200 tok')
-  lines.push('  fault <sym>    one symbol body slice, <=600 tok (path#sym, path:line also work)')
+  lines.push('  fault <sym>    one symbol body slice, <=1200 tok (path#sym, path:line also work)')
   lines.push('  diff --since <v>  tiny delta for a new session')
   lines.push('do NOT read whole files unless a fault proves the symbol is needed.')
   return clampText(lines.join('\n'), budget)

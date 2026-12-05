@@ -133,9 +133,9 @@ export function instructionBlock({ agents = [] } = {}) {
   const stopHook = agents.includes('zcode') || claude
   const sessionEndLines = stopHook
     ? [
-        '- session end: nothing to call — the Stop hook records the checkpoint automatically (`memai checkpoint`',
-        '  is the manual fallback). `{"op":"pack","topic":"handoff"}` assembles one budgeted page (card + notes +',
-        '  resume version) for the next agent.',
+        '- session end: nothing to call — the Stop hook records the checkpoint and writes `.memai/handoff.md`',
+        '  (card + notes + resume version) automatically. `memai checkpoint` / `{"op":"pack","topic":"handoff"}`',
+        '  are the manual fallbacks.',
       ]
     : [
         '- session end: `memai checkpoint` records the resume version; `{"op":"pack","topic":"handoff"}` assembles',
