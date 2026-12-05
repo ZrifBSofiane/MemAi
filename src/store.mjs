@@ -334,7 +334,10 @@ export class MemoryStore {
       for (const r of rows) {
         const key = `${r.path}|${r.name}|${r.line}`
         // Headings are prose, not identifiers — demote them in identifier-first
-        // ranking (they stay reachable as page hits via FTS).
+        // ranking (they stay reachable as page hits via FTS). The stem pass
+        // excludes them entirely: stemming prose headings would amplify docs
+        // noise past the docs page cap.
+        if (weight < 1 && r.kind === 'heading') continue
         const factor = r.kind === 'heading' ? 0.4 : 1
         const bonus = (r.rank === 0 ? 1.2 : r.rank === 1 ? 0.9 : 0.4) * idf.get(idfKey) * factor * weight
         const cur = best.get(key)
