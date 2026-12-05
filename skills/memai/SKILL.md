@@ -11,7 +11,7 @@ metadata:
 
 # MemAi — paged project memory
 
-MemAi indexes this repository locally into `.memai/mem.db` (SQLite, zero model tokens, no
+MemAi indexes this repository locally into `.memai/mem.db` (SQLite, local process, no
 network). It serves small, budget-clamped pages on demand. One call returns the page you need;
 the alternative is reading whole files into context.
 
@@ -20,15 +20,17 @@ the alternative is reading whole files into context.
 - You are starting work in this repository and need orientation: stack, commands, entrypoints,
   conventions. One `card` call (~270 tokens) covers it.
 - You know what you are looking for but not where it is: `query` finds symbols and paths.
-- You need one function, method or line range: `fault` returns just that slice — complete up to
-  1,200 tokens and labelled `(complete)` or `(truncated: N more lines)`.
+- You need one function, method or line range: `fault` returns just that slice — a whole symbol
+  up to 2,500 tokens comes back `(complete)` without a budget; smaller slices are labelled
+  `(rest of …)` or `(truncated: N more lines)`.
 - You need a body plus its callers/callees in one call: `{"op":"query","q":"...","body":true,
   "deep":true}` (CLI `memai query "..." --body --deep`) locates the symbol and returns the body
   with one-hop context.
 - You want a file's surface without its body: `get file:<path>` returns signatures.
 - You are resuming after edits or in a new session: `diff --since <version>` lists what changed;
   add `"faults":"<sym>"` (CLI `--faults`) to include the named slices in the same reply.
-  At session end run `checkpoint` (CLI) so the next session can use `diff --last` — no hash hunting.
+  Session-end checkpointing is automatic where a Stop hook is installed (zcode, claude); run
+  `memai checkpoint` only as the manual fallback — `diff --last` resumes from it, no hash hunting.
 - You need dependency answers ("what breaks if this changes", "who uses this module"): use
   `{"op":"graph","target":"<path|symbol>","depth":2}` (CLI `memai graph`) — importers, imports,
   transitive chains and cycles from the stored imports table. No body reads.
@@ -65,15 +67,16 @@ the alternative is reading whole files into context.
    callers/callees with that body. Comma-separated targets batch too: `fault a,b,c`,
    `get file:a.js,file:b.js`.
 3. **Page.** Fetch one slice:
-   - `{"op":"fault","target":"verifyToken"}` — one symbol body (default budget 1,200).
+   - `{"op":"fault","target":"verifyToken"}` — one symbol body (a whole symbol up to 2,500 tokens is served complete; pass a smaller budget only for a deliberate peek).
    - `{"op":"fault","target":"src/auth.js:120"}` — the symbol containing that line, or a window outside symbols.
    - `{"op":"get","pageId":"file:src/auth.js"}` — signatures for a whole file.
    CLI equivalents: `memai fault verifyToken`, `memai get file:src/auth.js`.
    A slice marked `(complete)` is the whole symbol; answer from it and do not read the file.
 4. **Resume.** With a version hash from the last session: `{"op":"diff","since":"<version>"}`
    (CLI `memai diff --since <version>`). Add `"faults":"sym1,sym2"` (CLI `--faults`) to append
-   those slices to the delta. Re-index locally after edits with `{"op":"index"}` or
-   `memai index` (no model tokens).
+   those slices to the delta. The PostToolUse hook and the resident `memai watch --ensure`
+   daemon keep the index fresh after edits; `{"op":"index"}` / `memai index` is the manual
+   fallback when neither is installed.
 5. **Share.** `{"op":"note","topic":"handoff","content":"auth move: see file:src/auth.js"}`,
    `{"op":"post",...}`, `{"op":"inbox","agent":"<id>"}`; CLI `memai note/post/inbox`.
 
@@ -83,7 +86,7 @@ not, use the tool. Do not mix two stores.
 ## Budget discipline
 
 - Every reply starts with a token count and is clamped to a budget.
-- Defaults are tuned: card 700, map 3500, get 1200, fault 1200, query 400, diff 600, inbox 900, graph 500, affected 500, pack 1500. Fault replies label `(complete)` or `(truncated: N more lines)`.
+- Defaults are tuned: card 700, map 3500, get 1200, fault 1200 (auto-completes whole symbols up to 2,500), query 400, diff 600, inbox 900, graph 500, affected 500, pack 1500. Fault replies label `(complete)` or `(truncated: N more lines)`.
 - Lower a budget (`"budget": 300`, `--budget 300`) for a cheap peek; raise it only when the
   previous page was truncated and the rest is genuinely needed.
 - Prefer one larger `fault` over many tiny `query` calls. Stop when the question is answered.
@@ -92,8 +95,9 @@ not, use the tool. Do not mix two stores.
 ## Pitfalls
 
 - **Stale index.** Pages and line numbers come from the last `index`. Every serving
-  command self-checks: replies carry a `stale` field and `[STALE]` markers when the file changed
-  on disk — treat those pages as navigation hints, not truth. Re-index mechanically instead of
+  command self-checks, and `fault`/`get` self-heal a stale target file automatically
+  (bounded single-file re-index; skipped on read-only stores). `query` hits stay
+  `[STALE]`-labelled — treat them as navigation hints, not truth. Re-index mechanically instead of
   memorizing it: `memai hook index` (PostToolUse, fires after every agent edit) and the resident
   `memai watch --ensure` daemon cover agent and external edits; `{"op":"index"}` remains the
   manual fallback. For a precise line range prefer `fault path:line`, which reads the current file.

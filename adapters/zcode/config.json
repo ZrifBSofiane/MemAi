@@ -69,6 +69,25 @@
             }
           ]
         }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "process",
+              "command": "npx",
+              "args": [
+                "-y",
+                "-p",
+                "memai-cli",
+                "memai",
+                "hook",
+                "stop"
+              ],
+              "timeoutMs": 10000
+            }
+          ]
+        }
       ]
     }
   }

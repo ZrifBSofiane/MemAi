@@ -44,7 +44,7 @@ export const INSTRUCTIONS = [
   'MemAi is this repository\'s local, token-budgeted memory (SQLite in .memai/, no network).',
   'At session start call the `mem` tool once with {"op":"card"} (~200 tokens); it lists the stack, commands, entrypoints and the paging protocol.',
   'Then page in only what you need: {"op":"query","q":"terms"} to locate symbols, {"op":"fault","target":"symbol"} for one body slice, {"op":"get","pageId":"file:<path>"} for a file\'s signatures.',
-  'On resume use {"op":"diff","since":"<version>"} instead of re-reading changed files, and {"op":"index"} after edits (local, 0 model tokens).',
+  'On resume use {"op":"diff","since":"<version>"} instead of re-reading changed files; the PostToolUse hook and the watch daemon keep the index fresh, {"op":"index"} is the manual fallback.',
   'Other agents share the store: {"op":"note"}, {"op":"post"}, {"op":"inbox"}.',
   'Prefer a fault over reading a whole file, and skip MemAi for a single file under ~1.3 KB (~346 tokens): a plain read is cheaper.',
 ].join(' ')

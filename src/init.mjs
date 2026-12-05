@@ -129,13 +129,25 @@ export function instructionBlock({ agents = [] } = {}) {
   const mcpLine = claude
     ? 'MCP: server `memai`, tool `mem` (in Claude Code the full name is `mcp__memai__mem`).'
     : 'MCP: server `memai`, tool `mem`. If MCP is not configured, run the same operations with the `memai` CLI.'
+  // Agents whose init installs hooks get session-end checkpointing for free.
+  const stopHook = agents.includes('zcode') || claude
+  const sessionEndLines = stopHook
+    ? [
+        '- session end: nothing to call — the Stop hook records the checkpoint automatically (`memai checkpoint`',
+        '  is the manual fallback). `{"op":"pack","topic":"handoff"}` assembles one budgeted page (card + notes +',
+        '  resume version) for the next agent.',
+      ]
+    : [
+        '- session end: `memai checkpoint` records the resume version; `{"op":"pack","topic":"handoff"}` assembles',
+        '  one budgeted page (card + notes + resume version) for the next agent.',
+      ]
   return [
     INIT_MARKER_START,
     '## MemAi — paged project memory (read this first)',
     '',
     'This repository has a MemAi store in `.memai/` (local SQLite, no network, gitignored). It distils the repo',
-    'locally — 0 model tokens — into small budgeted pages: a project card, a symbol map, per-file signature',
-    'pages, and a shared multi-agent board.',
+    'locally — a local process, never a network call — into small budgeted pages: a project card, a symbol map,',
+    'per-file signature pages, and a shared multi-agent board.',
     '',
     mcpLine,
     '',
@@ -144,21 +156,20 @@ export function instructionBlock({ agents = [] } = {}) {
     '',
     '- locate a symbol/feature: `{"op":"query","q":"<terms>"}` then `{"op":"fault","target":"<symbol>"}` for one',
     '  body slice. `query` with `"body": true` returns the top body in the same call; add `"deep": true` for',
-    '  one-hop callers/callees. `fault` returns complete slices up to 1,200 tokens, labelled `(complete)` or',
-    '  `(truncated: N more lines)`; comma-separate fault/get targets to batch. `fault <path>:<line>` works',
-    '  for line ranges and non-source files.',
+    '  one-hop callers/callees. Without a budget, a whole symbol up to 2,500 tokens comes back `(complete)`;',
+    '  smaller slices are labelled `(rest of …)` / `(truncated: N more lines)`. Comma-separate fault/get targets',
+    '  to batch. `fault <path>:<line>` works for line ranges and non-source files.',
     '- understand a module: `{"op":"get","pageId":"file:<path>"}` gives signatures (~10–30% of the file), then',
     '  fault only the symbols the task touches.',
     '- resume after edits: `{"op":"diff","since":"<version>","faults":"<sym>"}` returns the delta plus the',
     '  named slices (CLI `memai diff --since <version> --faults <sym>`); re-index after edits with',
-    '  `{"op":"index"}` (local, 0 model tokens).',
+    '  `{"op":"index"}` — the PostToolUse hook or the watch daemon usually did it already.',
     '- share state with other agents: `{"op":"note","topic":"<topic>","content":"..."}` and',
     '  `{"op":"inbox","agent":"<id>"}`. Send page ids and symbol names, never file bodies.',
     '- dependency or blast-radius questions: `{"op":"graph","target":"<path|symbol>"}` (importers, imports,',
     '  chains), `{"op":"affected","target":"<path|symbol>"}` (transitive importers with hop counts), and',
     '  `{"op":"graph","target":"<a>","target2":"<b>"}` — shortest import path (CLI `memai graph --shortest a b`).',
-    '- session end: `memai checkpoint` records the resume version; `{"op":"pack","topic":"handoff"}` assembles',
-    '  one budgeted page (card + notes + resume version) for the next agent.',
+    ...sessionEndLines,
     '',
     '**Rules:** never inline content that can be referenced; prefer one `fault` over reading a whole file.',
     'A `(complete)` fault is the whole symbol — answer from it and do not read the file.',
@@ -217,6 +228,11 @@ function hookCommand({ root, event = 'SessionStart' }) {
   const parts = [slashPath(process.execPath), slashPath(SELF_CLI), 'hook', 'card', '--root', slashPath(root)]
   if (event !== 'SessionStart') parts.push('--event', event)
   return parts.map(shellQuote).join(' ')
+}
+
+/** Claude-style Stop hook command: records the resume checkpoint. */
+function hookStopCommand({ root }) {
+  return [slashPath(process.execPath), slashPath(SELF_CLI), 'hook', 'stop', '--root', slashPath(root)].map(shellQuote).join(' ')
 }
 
 function tomlString(s) {
@@ -285,6 +301,14 @@ export function configSnippets({ root }) {
             timeoutMs: 15000,
           }],
         }],
+        Stop: [{
+          hooks: [{ // session-end checkpoint: the model never calls `memai checkpoint` itself
+            type: 'process',
+            command: process.execPath,
+            args: [SELF_CLI, 'hook', 'stop'],
+            timeoutMs: 10000,
+          }],
+        }],
       },
     },
   }
@@ -302,6 +326,9 @@ export function configSnippets({ root }) {
       ],
       SubagentStart: [
         { hooks: [{ type: 'command', command: hookCommand({ root, event: 'SubagentStart' }), timeout: 30 }] },
+      ],
+      Stop: [
+        { hooks: [{ type: 'command', command: hookStopCommand({ root }), timeout: 30 }] },
       ],
     },
   }

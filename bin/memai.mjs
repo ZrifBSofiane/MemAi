@@ -20,7 +20,7 @@ import { runInit } from '../src/init.mjs'
 import { runSkillCommand } from '../src/skill.mjs'
 import { runWatch } from '../src/watch.mjs'
 import { startServer } from '../mcp/server.mjs'
-import { hookCardPayload, hookIndexFile } from '../mcp/hook.mjs'
+import { hookCardPayload, hookIndexFile, hookCheckpoint } from '../mcp/hook.mjs'
 import { PRODUCT, VERSION, resolveRoot, resolveDb } from '../mcp/paths.mjs'
 
 // The CLI reports the published package version (package.json is always shipped); the MCP
@@ -43,6 +43,7 @@ Usage:
                                   project card as additionalContext (--text for raw text).
   memai hook index                PostToolUse: index the file an editing tool just wrote
                                   (Claude-style JSON payload on stdin; silent; never fails).
+  memai hook stop                 Stop hook: record the resume checkpoint (silent, never fails).
   memai watch [--ensure|--stop|--status] [--debounce-ms N]
                                   Resident daemon: keep the store fresh by watching the tree.
                                   --ensure lazily starts it detached (safe in SessionStart).
@@ -158,6 +159,22 @@ async function main() {
           root: parsed.flags.root === true ? null : parsed.flags.root,
           db: parsed.flags.db === true ? null : parsed.flags.db,
         })
+      } catch (err) {
+        process.stderr.write(`[memai hook] ${err?.message ?? err}\n`)
+      }
+      return 0
+    }
+    if (sub === 'stop') {
+      // Stop hook: record the resume checkpoint the CLI's `memai checkpoint`
+      // would record. Silent, never fails a session end.
+      try {
+        await readStdin(1000) // drain the host payload (response preview); unused
+        const result = await hookCheckpoint({
+          root: parsed.flags.root === true ? null : parsed.flags.root,
+          db: parsed.flags.db === true ? null : parsed.flags.db,
+          agent: parsed.flags.agent && parsed.flags.agent !== true ? String(parsed.flags.agent) : null,
+        })
+        if (!result.ok) process.stderr.write(`[memai hook] ${result.error ?? result.reason ?? 'checkpoint failed'}\n`)
       } catch (err) {
         process.stderr.write(`[memai hook] ${err?.message ?? err}\n`)
       }

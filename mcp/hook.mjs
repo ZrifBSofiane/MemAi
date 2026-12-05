@@ -95,3 +95,25 @@ export async function hookIndexFile({ payload = null, root = null, db = null, en
     store.close()
   }
 }
+
+/**
+ * Stop hook (`memai hook stop`): record the resume checkpoint the way the CLI's
+ * `memai checkpoint` would, so the model never spends a full-context request on
+ * session-end bookkeeping. Same agent resolution as the CLI (`--agent` flag >
+ * MEMAI_AGENT/MEM_AGENT env > anon). Silent; a problem is logged to stderr and
+ * reported, never thrown — a broken session end must never fail a session.
+ */
+export async function hookCheckpoint({ root = null, db = null, env = process.env, agent = null, cwd = process.cwd() } = {}) {
+  const projectRoot = root ? path.resolve(root) : nearestProjectRoot(cwd)
+  const dbPath = resolveDb(projectRoot, { db, env })
+  if (!fs.existsSync(dbPath)) return { ok: true, checkpointed: false, reason: `no store at ${dbPath}` }
+  const who = agent ?? env.MEMAI_AGENT ?? env.MEM_AGENT ?? 'anon'
+  const store = new MemoryStore({ dbPath, root: projectRoot })
+  try {
+    const pages = new MemoryPages({ store, root: projectRoot })
+    const r = pages.checkpoint(who)
+    return { ok: true, checkpointed: true, agent: who, version: r.version }
+  } finally {
+    store.close()
+  }
+}

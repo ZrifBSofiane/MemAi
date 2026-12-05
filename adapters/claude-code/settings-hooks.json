@@ -22,6 +22,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx -y -p memai-cli memai hook stop",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }
