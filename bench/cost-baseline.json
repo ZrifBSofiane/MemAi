@@ -1,11 +1,11 @@
 {
   "surfaces": {
-    "schema": 1058,
+    "schema": 1079,
     "instructions": 220,
-    "initBlock": 634,
+    "initBlock": 631,
     "skillFrontmatter": 220,
-    "card": 286,
-    "total": 2418
+    "card": 287,
+    "total": 2437
   },
   "delivered": [
     {
@@ -15,8 +15,8 @@
     },
     {
       "id": "B1-fault",
-      "jsonTokens": 557,
-      "textTokens": 557
+      "jsonTokens": 572,
+      "textTokens": 572
     },
     {
       "id": "B2",
