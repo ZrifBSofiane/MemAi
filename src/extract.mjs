@@ -18,7 +18,7 @@ import { sha1 } from './store.mjs'
 import { estTokens, clampText } from './tokens.mjs'
 
 /** Bump when extraction output changes; it participates in every page hash. */
-export const EXTRACTOR_VERSION = 'x1'
+export const EXTRACTOR_VERSION = 'x2' // x2: doc comments ride symbol signatures
 
 const LANG_BY_EXT = {
   js: 'js', mjs: 'js', cjs: 'js', jsx: 'js',
@@ -219,6 +219,41 @@ const IMPORT_RES = {
 }
 
 /** @returns {{symbols:Array<{name:string,kind:string,line:number,signature:string}>, imports:string[]}} */
+/**
+ * The doc comment directly above a symbol line, stripped of markers: a `//`
+ * line, or the summary line of a contiguous `/* ... *\/` block (walked up past
+ * `*` continuations). A blank line breaks attribution. Empty when none.
+ */
+function leadingComment(lines, i) {
+  let j = i - 1
+  if (j < 0) return ''
+  const first = lines[j].trim()
+  const looksComment = (t) => t.startsWith('//') || t.startsWith('/*') || t.startsWith('*') || t === '*/'
+  if (!looksComment(first)) return ''
+  let top = j
+  while (top > 0 && looksComment(lines[top - 1].trim())) top--
+  for (let k = top; k <= j; k++) {
+    let s = lines[k].trim()
+    if (s.startsWith('//')) s = s.replace(/^\/\/+\s?/, '')
+    else if (s.startsWith('/*')) s = s.replace(/^\/\*+/, '')
+    else if (s.startsWith('*')) s = s.replace(/^\*+\s?/, '')
+    s = s.replace(/\*\/\s*$/, '').trim()
+    if (s && !s.startsWith('@')) return s.slice(0, 120)
+  }
+  return ''
+}
+
+/** Signature with the leading doc comment attached (the comment is what makes
+ *  natural-language queries reach symbols whose names never mention the
+ *  concept). The raw signature is shortened when a comment rides so the store's
+ *  200-char cap leaves the comment most of the room. */
+function signatureWithComment(lines, i) {
+  const raw = lines[i].trim()
+  const comment = leadingComment(lines, i)
+  if (!comment) return raw.slice(0, 160)
+  return `${raw.slice(0, 90)} — ${comment}`.slice(0, 200)
+}
+
 export function extractSymbols(text, lang) {
   const lines = text.split('\n')
   const rules = rulesFor(lang)
@@ -241,7 +276,7 @@ export function extractSymbols(text, lang) {
       const key = `${name}@${i + 1}`
       if (seen.has(key)) break
       seen.add(key)
-      symbols.push({ name, kind: rule.kind, line: i + 1, signature: line.trim().slice(0, 160) })
+      symbols.push({ name, kind: rule.kind, line: i + 1, signature: signatureWithComment(lines, i) })
       break
     }
     if (symbols.length >= 400) break
@@ -256,7 +291,7 @@ export function extractSymbols(text, lang) {
       if (!m) continue
       const name = m[2]
       if (!name || KEYWORDS.has(name)) continue
-      symbols.push({ name, kind: 'method', line: i + 1, signature: lines[i].trim().slice(0, 160) })
+      symbols.push({ name, kind: 'method', line: i + 1, signature: signatureWithComment(lines, i) })
     }
     symbols.sort((a, b) => a.line - b.line)
   }
