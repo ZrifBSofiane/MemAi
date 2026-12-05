@@ -36,16 +36,19 @@ async function denseProject() {
   return { root, store, pages }
 }
 
-test('default-budget fault on a large symbol serves near-budget body, not a stub', async () => {
+test('default-budget fault on a large symbol auto-completes it (fits the cap)', async () => {
   const { store, pages } = await denseProject()
   try {
     const f = pages.fault('denseFunction')
     assert.ok(f.ok, f.error)
-    assert.equal(f.truncated, true, 'a 90-line function must be truncated at 600')
+    // Since 0.13.0 an unset budget auto-raises: the whole ~90-line function
+    // (~1.1k tokens) fits the 2,500 cap, so it must come back complete rather
+    // than truncated at the 1,200 default.
+    assert.equal(f.truncated, false, 'the whole symbol fits the auto cap and must not truncate')
+    assert.match(f.text, /\(complete\)/)
+    assert.ok(f.text.includes('return step84'), 'the tail of the symbol must be present')
     assert.ok(f.tokens >= 550, `served ${f.tokens} of ${f.budget} — header-only stub regression`)
-    assert.ok(f.text.length > 2000, `text too short: ${f.text.length}`)
-    assert.match(f.text, /export function denseFunction/)
-    assert.match(f.text, /truncated/)
+    assert.ok(f.tokens <= 2500 + 60, `over the auto cap: ${f.tokens}`)
   } finally { store.close() }
 })
 

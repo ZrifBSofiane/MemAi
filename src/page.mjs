@@ -25,6 +25,10 @@ import { EXTRACTOR_VERSION, KEYWORDS, langOf, isTestPath, isDocPath, indexFiles 
 export const DEFAULTS = {
   card: 700, map: 3500, get: 1200, fault: 1200, query: 400, diff: 600, graph: 500, pack: 1500,
 }
+// With no explicit budget, a symbol whose whole body fits this cap is served
+// complete in one call instead of truncating at the default and forcing a
+// re-fault (one saved full-context request). Matches the MCP fault clamp.
+export const FAULT_AUTO_MAX = 2500
 export const PAGE_KINDS = ['project.card', 'project.map', 'file:<path>', 'board:<topic>']
 
 // Words that name a *role*, not a specific file: a query containing "test",
@@ -65,6 +69,17 @@ function pageScore(p, terms) {
   // +3 pathBoost, which drowned every code page for token/doc queries; cap it.
   else if (isDoc) s = 0.4 + pathBoost(p, terms) * 0.1
   return Math.round(Math.max(0, s) * 1000) / 1000
+}
+
+/** Effective fault budget: an unset budget (the default 1,200) auto-raises to
+ *  serve the whole body when it fits the 2,500 cap — one complete reply instead
+ *  of a truncated slice that forces a re-fault. Explicit budgets always win. */
+const effectiveFaultBudget = (budget, bodyText) => {
+  const base = budget ?? DEFAULTS.fault
+  if (budget !== undefined) return base
+  const bodyTok = estTokens(bodyText)
+  if (bodyTok > base && bodyTok <= FAULT_AUTO_MAX) return Math.min(FAULT_AUTO_MAX, bodyTok + 48)
+  return base
 }
 
 /** Symbols whose slice can stand in for a body: code declarations, not
@@ -382,16 +397,18 @@ export class MemoryPages {
   // ---------------------------------------------------------------- fault ---
 
   /** Demand-page one slice: symbol name, path#symbol, path:line, or path page. `--deep` adds one-hop context. */
-  fault(target, { budget = DEFAULTS.fault, deep = false } = {}) {
+  fault(target, { budget, deep = false } = {}) {
     // Batch: `fault a,b,c` answers several symbols in one model turn. Each
     // slice gets an equal share of the budget (never below 200 tokens).
+    // Batch slices keep an explicit share — no per-slice auto-complete.
     if (typeof target === 'string' && target.includes(',')) {
       const parts = target.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5)
       if (parts.length > 1) {
-        const each = Math.max(200, Math.floor(budget / parts.length))
+        const total = budget ?? DEFAULTS.fault
+        const each = Math.max(200, Math.floor(total / parts.length))
         const results = parts.map((p) => this.fault(p, { budget: each, deep }))
         return {
-          ok: results.every((r) => r.ok), batch: true, results, budget,
+          ok: results.every((r) => r.ok), batch: true, results, budget: total,
           tokens: results.reduce((a, r) => a + (r.tokens || 0), 0),
           text: results.map((r) => r.text ?? `# ${r.error}`).join('\n\n'),
         }
@@ -527,18 +544,19 @@ export class MemoryPages {
       }
       if (deepLines.length) bodyText = `${code}\n${deepLines.join('\n')}`
     }
+    const eff = effectiveFaultBudget(budget, bodyText)
     const header = (body) =>
-      `# fault ${best.name} (${best.kind}) ${best.path}:${startLine}-${sl.end}  ${sl.end - sl.start}L  tokens=${body.tokens}/${budget}` +
+      `# fault ${best.name} (${best.kind}) ${best.path}:${startLine}-${sl.end}  ${sl.end - sl.start}L  tokens=${body.tokens}/${eff}` +
       (body.truncated ? `  (truncated: ${body.omittedLines ?? '?'} more lines)` : capped ? `  (head of ${best.name}; slice capped at 220 lines — the symbol's end was not verified)` : '  (complete)') +
       (stale ? '  [STALE: file changed since index — lines approximate]' : '') +
       (candidates.length > 1 ? `  (+${candidates.length - 1} other match${candidates.length > 2 ? 'es' : ''}: ${candidates.slice(1, 3).map((c) => `${c.path}:${c.line}`).join(', ')})` : '') +
       `\n# file page: get file:${best.path}`
-    const r = fitWithHeader(bodyText, budget, header)
+    const r = fitWithHeader(bodyText, eff, header)
     return {
       ok: true, target: name, mode: 'symbol', symbol: best.name, kind: best.kind, path: best.path, line: startLine, lineEnd: sl.end,
       lines: sl.end - sl.start, stale,
       deep: deepInfo ? { callees: deepInfo.callees.map((c) => ({ path: c.path, line: c.line, name: c.name, kind: c.kind })), callers: deepInfo.callers.map((c) => ({ path: c.path, line: c.line, name: c.name, kind: c.kind })) } : undefined,
-      tokens: r.tokens, budget, truncated: r.truncated || capped, text: r.text,
+      tokens: r.tokens, budget: eff, truncated: r.truncated || capped, text: r.text,
       also: candidates.slice(1, 4).map((c) => `${c.path}:${c.line}`),
     }
   }
@@ -572,13 +590,15 @@ export class MemoryPages {
       const whole = lines.slice(encSlice.start, encSlice.end).join('\n')
       const reqNote = line > enc.line ? `  (requested line ${line})` : ''
       const wholeMark = capped ? `(head of ${enc.name}; slice capped at 220 lines — the symbol's end was not verified)` : '(complete)'
-      const rWhole = fitWithHeader(whole, budget, (b) =>
-        `# fault ${enc.name} (${enc.kind}) ${f.path}:${enc.line}-${encSlice.end}  ${encSlice.end - encSlice.start}L  tokens=${b.tokens}/${budget}  ${wholeMark}${staleNote}${reqNote}`)
+      const eff = effectiveFaultBudget(budget, whole)
+      const rWhole = fitWithHeader(whole, eff, (b) =>
+        `# fault ${enc.name} (${enc.kind}) ${f.path}:${enc.line}-${encSlice.end}  ${encSlice.end - encSlice.start}L  tokens=${b.tokens}/${eff}  ${wholeMark}${staleNote}${reqNote}`)
       if (!rWhole.truncated) {
-        return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: enc.line, lineEnd: encSlice.end, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rWhole.tokens, budget, truncated: capped, text: rWhole.text }
+        return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: enc.line, lineEnd: encSlice.end, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rWhole.tokens, budget: eff, truncated: capped, text: rWhole.text }
       }
       const restText = lines.slice(line - 1, encSlice.end).map((l, i) => `${line + i}| ${l}`).join('\n')
-      const rRest = fitWithHeader(restText, budget, (b) => {
+      const effRest = effectiveFaultBudget(budget, restText)
+      const rRest = fitWithHeader(restText, effRest, (b) => {
         const shownEnd = b.truncated ? lastShownLine(b.text) ?? line : encSlice.end
         const label = capped
           ? b.truncated
@@ -587,12 +607,13 @@ export class MemoryPages {
           : b.truncated
             ? `(truncated: ${encSlice.end - shownEnd} more lines of ${enc.name}, which ends at ${encSlice.end})`
             : `(rest of ${enc.name}; starts at ${enc.line})`
-        return `# fault ${f.path}:${line}  showing ${line}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${budget}  ${label}${staleNote}`
+        return `# fault ${f.path}:${line}  showing ${line}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${effRest}  ${label}${staleNote}`
       })
       const shownEnd = rRest.truncated ? lastShownLine(rRest.text) ?? line : encSlice.end
-      return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line, lineEnd: shownEnd, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rRest.tokens, budget, truncated: rRest.truncated || capped, text: rRest.text }
+      return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line, lineEnd: shownEnd, symbol: enc.name, symbolKind: enc.kind, requestedLine: line, stale, tokens: rRest.tokens, budget: effRest, truncated: rRest.truncated || capped, text: rRest.text }
     }
     // Not inside a symbol: the historical 60-line window.
+    const effWin = budget ?? DEFAULTS.fault
     const from = Math.max(0, line - 1)
     const to = Math.min(lines.length, from + 60)
     let contName = null
@@ -605,14 +626,14 @@ export class MemoryPages {
       if (sl.end > to && sym.line > contLine) { contName = sym.name; contEnd = sl.end; contLine = sym.line }
     }
     const code = lines.slice(from, to).map((l, i) => `${from + i + 1}| ${l}`).join('\n')
-    const r = fitWithHeader(code, budget, (b) => {
+    const r = fitWithHeader(code, effWin, (b) => {
       const shownEnd = b.truncated ? lastShownLine(b.text) ?? (from + 1) : to
       let label = b.truncated ? `(truncated: ${to - shownEnd} more lines of this window)` : '(window)'
       if (!b.truncated && contName) label += `  (${contName} continues to ${contEnd})`
-      return `# fault ${f.path}:${line}  showing ${from + 1}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${budget}  ${label}${staleNote}`
+      return `# fault ${f.path}:${line}  showing ${from + 1}-${shownEnd} of ${lines.length}  tokens=${b.tokens}/${effWin}  ${label}${staleNote}`
     })
     const shownEnd = r.truncated ? lastShownLine(r.text) ?? (from + 1) : to
-    return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: from + 1, lineEnd: shownEnd, requestedLine: line, stale, tokens: r.tokens, budget, truncated: r.truncated, text: r.text }
+    return { ok: true, target: `${p}:${line}`, mode: 'line', path: f.path, line: from + 1, lineEnd: shownEnd, requestedLine: line, stale, tokens: r.tokens, budget: effWin, truncated: r.truncated, text: r.text }
   }
 
   // ---------------------------------------------------------------- query ---

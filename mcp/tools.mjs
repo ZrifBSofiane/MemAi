@@ -55,7 +55,11 @@ const clampInt = (value, fallback, lo, hi) => {
   if (!Number.isFinite(n)) return fallback
   return Math.max(lo, Math.min(hi, Math.trunc(n)))
 }
-const budgetFor = (op, args) => clampInt(args.budget, DEFAULT_BUDGET[op] ?? 900, 1, MAX_BUDGET[op] ?? 4000)
+// An absent budget stays undefined so library defaults apply — for fault that
+// means auto-complete: a whole symbol up to FAULT_AUTO_MAX comes back complete.
+const budgetFor = (op, args) => (args.budget === undefined || args.budget === null
+  ? undefined
+  : clampInt(args.budget, DEFAULT_BUDGET[op] ?? 900, 1, MAX_BUDGET[op] ?? 4000))
 const str = (v) => (typeof v === 'string' ? v.trim() : '')
 
 // ---------------------------------------------------------------------------
@@ -141,7 +145,7 @@ const granularSpec = [
   },
   {
     name: 'mem_fault', op: 'fault', title: 'MemAi: page one slice',
-    description: `Demand-page exactly one symbol body / line range / file page under a token budget; deep: true appends callees and best-effort callers. Comma-separated targets batch several slices into one call. This is the default way to read code: prefer it over reading whole files. ${WHEN_NOT_USE} If you need the whole file anyway, read it directly.`,
+    description: `Demand-page exactly one symbol body / line range / file page; deep: true appends callees and best-effort callers. With no budget a whole symbol up to 2,500 tokens is returned complete — pass a budget only for a deliberately small slice. Comma-separated targets batch several slices into one call. This is the default way to read code: prefer it over reading whole files. ${WHEN_NOT_USE} If you need the whole file anyway, read it directly.`,
     inputSchema: { type: 'object', properties: { target: { type: 'string' }, deep: { type: 'boolean' }, budget: { type: 'integer', minimum: 1, maximum: 2500 } }, required: ['target'], additionalProperties: false },
   },
   {

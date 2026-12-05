@@ -186,7 +186,10 @@ export async function run(argv, { env = null } = {}) {
       case 'fault': {
         const target = positional.slice(1).join(' ')
         if (!target) return { ok: false, cmd, error: 'usage: fault <symbol|path#symbol|path:line|path> [--deep]', tokens: 0 }
-        return { ok: true, cmd, ...pages.fault(target, { budget: num(flags.budget, DEFAULTS.fault), deep: !!flags.deep }) }
+        // An absent --budget stays undefined so the server-side auto-complete
+        // (whole symbol up to the 2,500 cap) can apply.
+        const budget = flags.budget === undefined || flags.budget === true ? undefined : Number(flags.budget)
+        return { ok: true, cmd, ...pages.fault(target, { budget, deep: !!flags.deep }) }
       }
       case 'miss': {
         if (flags.stats) return { ok: true, cmd, ...pages.missStats({ budget: num(flags.budget, 400) }) }
