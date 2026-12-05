@@ -58,7 +58,8 @@ the alternative is reading whole files into context.
 
 ## Workflow
 
-1. **Orient once.** Call the `mem` MCP tool with `{"op":"card"}`, or run `memai card`. Do this
+1. **Orient once.** Run `memai card`, or call the `mem` MCP tool with `{"op":"card"}` where the
+   server is registered. Do this
    once per session, not per task. The client may already inject the card through a hook or
    MCP instructions; if it is in context, skip this step.
 2. **Locate.** `{"op":"query","q":"verify token"}` (CLI: `memai query "verify token"`) returns

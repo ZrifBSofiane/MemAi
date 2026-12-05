@@ -26,8 +26,8 @@ export const HOOK_EVENTS = ['SessionStart', 'SubagentStart']
 
 const CARD_RULES = [
   '# MemAi paged memory for this repository',
-  '# Prefer mem {op:"fault", target:"<symbol>"} over reading whole files; use {"op":"query"} to find symbols first.',
-  '# On resume use {"op":"diff","since":"<version>"} instead of re-reading; call {"op":"index"} after edits.',
+  '# Prefer `memai fault <symbol>` over reading whole files; use `memai query "<terms>"` to find symbols first (or `mem` with {"op":"fault"} / {"op":"query"} where the MCP server is registered).',
+  '# On resume use {"op":"diff","since":"<version>"} (`memai diff --since <version>`) instead of re-reading; call {"op":"index"} / `memai index` after edits.',
 ].join('\n')
 
 /**

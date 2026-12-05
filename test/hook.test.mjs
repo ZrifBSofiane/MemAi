@@ -56,7 +56,9 @@ test('with a store: exact SessionStart hookSpecificOutput shape', async () => {
   assert.equal(hso.hookEventName, 'SessionStart')
   assert.ok(typeof hso.additionalContext === 'string' && hso.additionalContext.length > 100)
   assert.match(hso.additionalContext, /MemAi paged memory/)
-  assert.match(hso.additionalContext, /op:"fault"/)
+  assert.match(hso.additionalContext, /memai fault/, 'rules lead with the CLI (no global MCP server since 0.14)')
+  assert.match(hso.additionalContext, /memai query/, 'rules name the CLI query form')
+  assert.match(hso.additionalContext, /"op":"fault"/, 'the MCP form stays, conditioned on registration')
   assert.match(hso.additionalContext, /project|stack|commands/i)
 
   const res = await runNode([SELF.bin, 'hook', 'card', '--root', root], { cwd: root })
