@@ -126,9 +126,10 @@ function mergeJsonEntry(data, { block, key, entry }) {
  */
 export function instructionBlock({ agents = [] } = {}) {
   const claude = agents.includes('claude')
-  const mcpLine = claude
-    ? 'MCP: server `memai`, tool `mem` (in Claude Code the full name is `mcp__memai__mem`).'
-    : 'MCP: server `memai`, tool `mem`. If MCP is not configured, run the same operations with the `memai` CLI.'
+  // No global MCP server since 0.14: the CLI is the primary surface; the MCP
+  // tool name survives only for hosts that register the server themselves.
+  const mcpLine = 'MemAi runs through the `memai` CLI (same operations, zero schema cost). Where an MCP server is registered in per-host config, the tool is `mem`'
+    + (claude ? ' (in Claude Code the full name is `mcp__memai__mem`).' : '.')
   // Agents whose init installs hooks get session-end checkpointing for free.
   const stopHook = agents.includes('zcode') || claude
   const sessionEndLines = stopHook
