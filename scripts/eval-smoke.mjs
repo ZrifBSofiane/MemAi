@@ -16,7 +16,7 @@ const run = (args) => {
 }
 
 run(['index', '--max-files', '4000'])
-const r = JSON.parse(run(['eval', '--fixtures', path.join(REPO, 'bench', 'eval-fixtures.json'), '--k', '5']))
+const r = JSON.parse(run(['eval', '--fixtures', path.join(REPO, 'bench', 'eval-fixtures.json'), '--k', '5', '--json']))
 if (!r.ok) throw new Error(`eval reported not-ok: ${r.error ?? '?'}`)
 const idx = r.results.index.recallAtK
 const hyb = r.results.hybrid.recallAtK
