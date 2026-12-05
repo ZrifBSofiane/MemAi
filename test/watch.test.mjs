@@ -95,7 +95,7 @@ test('detached watcher distils external edits into a fresher store', async () =>
   }
   assert.ok(fresh, 'watcher must update the store version after an external edit')
 
-  const q = await runNode([SELF.bin, 'query', 'watcherProbe', '--root', root], { cwd: root })
+  const q = await runNode([SELF.bin, 'query', 'watcherProbe', '--json', '--root', root], { cwd: root })
   assert.equal(q.code, 0, q.stderr)
   const parsed = JSON.parse(q.stdout.trim())
   assert.equal(parsed.ok, true)
@@ -133,7 +133,7 @@ test('memai hook index distils the edited file and stays silent on failure', asy
   assert.equal(res.stdout.trim(), '', 'hook index stays silent on stdout')
 
   assert.notEqual(lastVersion(root), before, 'hook index must update the store')
-  const q = await runNode([SELF.bin, 'query', 'hookProbe', '--root', root], { cwd: root })
+  const q = await runNode([SELF.bin, 'query', 'hookProbe', '--json', '--root', root], { cwd: root })
   assert.ok(JSON.parse(q.stdout.trim()).hits.length >= 1, 'hook-indexed symbol queryable')
 
   // No file_path / malformed payload: silent no-op, exit 0.
@@ -180,6 +180,6 @@ test('hook index finds the owning project from the file path alone', async () =>
   })
   assert.equal(res.code, 0, res.stderr)
   assert.notEqual(lastVersion(root), before, 'store of the ancestor project must be updated')
-  const q = await runNode([SELF.bin, 'query', 'nestedProbe', '--root', root], { cwd: root })
+  const q = await runNode([SELF.bin, 'query', 'nestedProbe', '--json', '--root', root], { cwd: root })
   assert.ok(JSON.parse(q.stdout.trim()).hits.length >= 1)
 })

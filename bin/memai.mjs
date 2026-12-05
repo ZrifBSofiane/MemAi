@@ -48,14 +48,15 @@ Usage:
                                   --ensure lazily starts it detached (safe in SessionStart).
   memai index [--max-files N] [--force]   Distil the repo into pages (local, 0 model tokens).
   memai status|card|map|diff|get|query|fault|note|post|inbox|agents|edit|merge ...
-                                  Core paging commands (JSON on stdout, tokens on every reply).
+                                  Core paging commands (text on stdout, tokens on every reply;
+                                  --json for the machine envelope).
   memai graph <path|sym> [--depth N]      Module dependency navigation (importers/imports/chains/cycles).
   memai pack [topic] [--fault "a,b"]      Budgeted handoff bundle for the next session.
   memai eval [--fixtures FILE] [--k N]    Retrieval quality harness (recall@k / MRR per mode).
   memai checkpoint [--agent A]            Save the current version; diff --last resumes from it.
   memai help                      This help.
 
-Global: --root DIR  --db FILE  --text  --cpt N   (env: MEMAI_ROOT, MEMAI_DB, MEMAI_AGENT)
+Global: --root DIR  --db FILE  --json  --cpt N   (env: MEMAI_ROOT, MEMAI_DB, MEMAI_AGENT)
 
 Examples:
   memai init --agent all
@@ -193,7 +194,9 @@ async function main() {
   // Everything else is the core paging CLI, pinned to this project's store.
   const forwarded = forwardArgs(argv, parsed)
   const result = await run(forwarded.args)
-  process.stdout.write(render(result, { text: !!parsed.flags.text || !!parsed.flags.t }) + '\n')
+  // Text is the default payload; --json opts back into the machine envelope.
+  // --text stays parsed and accepted for compatibility with existing scripts.
+  process.stdout.write(render(result, { json: !!parsed.flags.json }) + '\n')
   return result.ok ? 0 : 1
 }
 

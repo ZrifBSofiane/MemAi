@@ -283,7 +283,7 @@ test('fault path:line with selfHeal:false degrades to a stale window', async () 
 
 test('--read-only never creates a store on a store-less project', async () => {
   const root = emptyProject()
-  const res = await runNode([SELF.bin, 'query', 'anything', '--read-only', '--root', root], { cwd: root })
+  const res = await runNode([SELF.bin, 'query', 'anything', '--read-only', '--json', '--root', root], { cwd: root })
   assert.equal(res.code, 1, `expected exit 1, stderr: ${res.stderr}`)
   const parsed = JSON.parse(res.stdout.trim())
   assert.equal(parsed.ok, false)
@@ -299,7 +299,7 @@ test('--read-only still serves an existing store', async () => {
   fs.mkdirSync(root, { recursive: true })
   makeCorpus(root)
   await indexPath(root)
-  const res = await runNode([SELF.bin, 'query', 'verifyToken', '--read-only', '--root', root], { cwd: root })
+  const res = await runNode([SELF.bin, 'query', 'verifyToken', '--read-only', '--json', '--root', root], { cwd: root })
   assert.equal(res.code, 0, res.stderr)
   const parsed = JSON.parse(res.stdout.trim())
   assert.equal(parsed.ok, true)
