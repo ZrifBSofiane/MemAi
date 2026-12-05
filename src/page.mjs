@@ -769,7 +769,7 @@ export class MemoryPages {
    *  surface a file the index alone buried. */
   query(q, { k = 5, budget = DEFAULTS.query, kind = null, rg = false, body = false, deep = false } = {}) {
     const terms = String(q).toLowerCase().split(/[^a-z0-9_$]+/i).filter((t) => t.length >= 2).slice(0, 6)
-    const hits = []
+    let hits = []
     const seen = new Set()
     const push = (h) => {
       const key = h.pageId + '|' + (h.symbol || '')
@@ -781,7 +781,7 @@ export class MemoryPages {
     // at k*2 beforehand would make the *set* of hits depend on k (a page could
     // appear at k=8 but vanish at k=5). Symbols are already fully ranked.
     const gatherIndex = () => {
-      for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8) })) {
+      for (const s of this.store.symbolSearch(q, { limit: Math.max(k, 8), stems: true })) {
         push({ pageId: `file:${s.path}`, kind: 'symbol', path: s.path, symbol: s.name, symbolKind: s.kind, line: s.line, snippet: s.signature, score: s.score })
       }
       for (const p of this.store.searchPages(q, { limit: Math.max(40, k * 8) })) {
@@ -821,6 +821,21 @@ export class MemoryPages {
     // One ranked pool with deterministic tie-breaks (score, shorter path, path,
     // line): generic floods can no longer crowd out the right file before rank k.
     hits.sort((a, b) => b.score - a.score || (a.path?.length ?? 0) - (b.path?.length ?? 0) || (a.path ?? '').localeCompare(b.path ?? '') || (a.line ?? 0) - (b.line ?? 0))
+    // Test-flood cap (0.15): a query whose vocabulary lives in test names can
+    // fill every slot with ×0.4-demoted test hits and hide the implementation
+    // entirely ("reverse importer chains cycle" class). At most two test-path
+    // hits keep their sorted position; the rest move behind all non-test hits
+    // (stable order, still reachable).
+    const kept = []
+    const testTail = []
+    let testKept = 0
+    for (const h of hits) {
+      if (h.path && isTestPath(h.path)) {
+        if (testKept++ < 2) kept.push(h)
+        else testTail.push(h)
+      } else kept.push(h)
+    }
+    if (testTail.length) hits = [...kept, ...testTail]
     const top = hits.slice(0, k + (rg ? 5 : 0))
     if (this.staleCheck !== false) {
       for (const h of top) {
@@ -852,88 +867,107 @@ export class MemoryPages {
     const r = clampText(lines.join('\n'), budget)
     // `--body`: locate *and* materialise the top symbol body in one call,
     // saving a whole model turn (the dominant cost, not the page tokens).
+    // The pick itself lives in _bodyPick — query() stays small enough that a
+    // default fault serves it complete (FAULT_AUTO_MAX), which the B8 flow
+    // depends on.
     let bodySection = null
     let text = r.text
     let tokens = r.tokens
     if (body) {
-      // Prefer a callable body, searched over the symbol pool (not just the
-      // displayed hits): the top hit is often a const, and the function that
-      // answers "how does X work" can rank below the visible page. Docs and
-      // tests are fallbacks: a README heading must not win over source code.
-      const terms = String(q).toLowerCase().split(/[^a-z0-9_$]+/i).filter((t) => t.length >= 2)
-      const all = this.store.symbolSearch(q, { limit: 40 })
-      const callables = all.filter((s) => ['function', 'method', 'class'].includes(s.kind))
-      // A natural-language question can rank 40 docs symbols ahead of the
-      // source function that answers it. Add the callables of the top source
-      // pages so the right file's functions are in the pool even when their
-      // names do not match the query terms.
-      for (const p of this.store.searchPages(q, { limit: 40 })) {
-        if (!p.pageId.startsWith('file:') || !p.path || isTestPath(p.path) || isDocPath(p.path)) continue
-        for (const s of this.store.symbolsForPage(p.pageId)) {
-          if (!['function', 'method', 'class'].includes(s.kind)) continue
-          if (callables.some((c) => c.path === p.path && c.name === s.name)) continue
-          callables.push({ ...s, path: p.path })
-        }
-        if (callables.length > 120) break
-      }
-      const source = callables.filter((s) => !isTestPath(s.path) && !isDocPath(s.path))
-      const preferred = new Set(top.filter((h) => h.kind === 'page' && h.path).map((h) => h.path))
-      const score = (s) => {
-        const name = String(s.name).toLowerCase()
-        const sig = String(s.signature ?? '').toLowerCase()
-        let n = preferred.has(s.path) ? 5 : 0
-        for (const t of terms) {
-          if (name.includes(t)) n += 3
-          else if (sig.includes(t)) n += 1
-        }
-        return n
-      }
-      const pool = (source.length ? source : callables.length ? callables : all).slice()
-        .sort((a, b) => score(b) - score(a) || a.path.localeCompare(b.path) || a.line - b.line)
-      // Candidates beside the body (0.14): the pick is unchanged — same scorer,
-      // same pool, same sort — so no baseline-correct pick can regress. The
-      // window spreads across files because recovery is per-file: a wrong pick
-      // now costs one fault instead of another query.
-      const poolScores = new Map(pool.map((s) => [s, score(s)]))
-      if (!pool.length) {
-        bodySection = { ok: false, error: 'no symbol hit; use get file:<path> for signatures' }
-      } else if (poolScores.get(pool[0]) <= 0) {
-        // No-evidence floor: a pick with zero name/sig/preferred evidence is
-        // pool-order junk; name the manual next call instead of serving it.
-        bodySection = { ok: false, error: 'no name or path evidence for a body pick; use fault <path#symbol> or get file:<path>' }
-      } else {
-        const chosen = pool[0]
-        const candidates = []
-        const seenC = new Set([`${chosen.path}#${chosen.name}`])
-        const perFile = new Map()
-        for (const s of pool.slice(1)) {
-          if (candidates.length >= 5) break
-          if (poolScores.get(s) <= 0) break
-          const key = `${s.path}#${s.name}`
-          if (seenC.has(key)) continue
-          seenC.add(key)
-          const n = perFile.get(s.path) ?? 0
-          if (n >= 2) continue
-          perFile.set(s.path, n + 1)
-          candidates.push({ name: s.name, path: s.path, line: s.line ?? null })
-        }
-        const f = this.fault(`${chosen.path}#${chosen.name}`, { budget: DEFAULTS.fault, deep })
-        bodySection = f.ok
-          ? { ok: true, target: chosen.name, symbol: chosen.name, path: f.path ?? chosen.path, tokens: f.tokens, text: f.text, candidates }
-          : { ok: false, target: chosen.name, error: f.error, candidates }
-        if (bodySection.ok) {
-          text += `\n\nbody: ${bodySection.symbol} (${bodySection.tokens} tok)\n${bodySection.text}`
-          tokens += bodySection.tokens
-        }
-        if (candidates.length) {
-          const list = candidates.map((c) => `${c.name} (${c.path})`).join(' · ')
-          const cl = `candidates: ${list}`
-          text += `\n\n${cl}`
-          tokens += estTokens(cl)
-        }
-      }
+      const picked = this._bodyPick(q, top, { deep })
+      bodySection = picked.bodySection
+      text += picked.appendText
+      tokens += picked.appendTokens
     }
     return { ok: true, query: q, hits: top, count: top.length, rgNote, unmatchedTerms, body: body ? bodySection : undefined, tokens, budget, truncated: r.truncated, text }
+  }
+
+  /**
+   * Pick and materialise the body for `query --body` (0.14 candidates design,
+   * unchanged pick semantics): same scorer, same pool, same sort. Returns the
+   * body section plus the text/token deltas to append to the query reply.
+   */
+  _bodyPick(q, top, { deep = false } = {}) {
+    let bodySection = null
+    let appendText = ''
+    let appendTokens = 0
+    // Prefer a callable body, searched over the symbol pool (not just the
+    // displayed hits): the top hit is often a const, and the function that
+    // answers "how does X work" can rank below the visible page. Docs and
+    // tests are fallbacks: a README heading must not win over source code.
+    const terms = String(q).toLowerCase().split(/[^a-z0-9_$]+/i).filter((t) => t.length >= 2)
+    const all = this.store.symbolSearch(q, { limit: 40 })
+    const callables = all.filter((s) => ['function', 'method', 'class'].includes(s.kind))
+    // A natural-language question can rank 40 docs symbols ahead of the
+    // source function that answers it. Add the callables of the top source
+    // pages so the right file's functions are in the pool even when their
+    // names do not match the query terms.
+    for (const p of this.store.searchPages(q, { limit: 40 })) {
+      if (!p.pageId.startsWith('file:') || !p.path || isTestPath(p.path) || isDocPath(p.path)) continue
+      for (const s of this.store.symbolsForPage(p.pageId)) {
+        if (!['function', 'method', 'class'].includes(s.kind)) continue
+        if (callables.some((c) => c.path === p.path && c.name === s.name)) continue
+        callables.push({ ...s, path: p.path })
+      }
+      if (callables.length > 120) break
+    }
+    const source = callables.filter((s) => !isTestPath(s.path) && !isDocPath(s.path))
+    const preferred = new Set(top.filter((h) => h.kind === 'page' && h.path).map((h) => h.path))
+    const score = (s) => {
+      const name = String(s.name).toLowerCase()
+      const sig = String(s.signature ?? '').toLowerCase()
+      let n = preferred.has(s.path) ? 5 : 0
+      for (const t of terms) {
+        if (name.includes(t)) n += 3
+        else if (sig.includes(t)) n += 1
+      }
+      return n
+    }
+    const pool = (source.length ? source : callables.length ? callables : all).slice()
+      .sort((a, b) => score(b) - score(a) || a.path.localeCompare(b.path) || a.line - b.line)
+    // Candidates beside the body (0.14): the pick is unchanged — same scorer,
+    // same pool, same sort — so no baseline-correct pick can regress. The
+    // window spreads across files because recovery is per-file: a wrong pick
+    // now costs one fault instead of another query.
+    const poolScores = new Map(pool.map((s) => [s, score(s)]))
+    if (!pool.length) {
+      bodySection = { ok: false, error: 'no symbol hit; use get file:<path> for signatures' }
+    } else if (poolScores.get(pool[0]) <= 0) {
+      // No-evidence floor: a pick with zero name/sig/preferred evidence is
+      // pool-order junk; name the manual next call instead of serving it.
+      bodySection = { ok: false, error: 'no name or path evidence for a body pick; use fault <path#symbol> or get file:<path>' }
+    } else {
+      const chosen = pool[0]
+      const candidates = []
+      const seenC = new Set([`${chosen.path}#${chosen.name}`])
+      const perFile = new Map()
+      for (const s of pool.slice(1)) {
+        if (candidates.length >= 5) break
+        if (poolScores.get(s) <= 0) break
+        const key = `${s.path}#${s.name}`
+        if (seenC.has(key)) continue
+        seenC.add(key)
+        const n = perFile.get(s.path) ?? 0
+        if (n >= 2) continue
+        perFile.set(s.path, n + 1)
+        candidates.push({ name: s.name, path: s.path, line: s.line ?? null })
+      }
+      const f = this.fault(`${chosen.path}#${chosen.name}`, { budget: DEFAULTS.fault, deep })
+      bodySection = f.ok
+        ? { ok: true, target: chosen.name, symbol: chosen.name, path: f.path ?? chosen.path, tokens: f.tokens, text: f.text, candidates }
+        : { ok: false, target: chosen.name, error: f.error, candidates }
+      if (bodySection.ok) {
+        appendText += `\n\nbody: ${bodySection.symbol} (${bodySection.tokens} tok)\n${bodySection.text}`
+        appendTokens += bodySection.tokens
+      }
+      if (candidates.length) {
+        const list = candidates.map((c) => `${c.name} (${c.path})`).join(' · ')
+        const cl = `candidates: ${list}`
+        appendText += `\n\n${cl}`
+        appendTokens += estTokens(cl)
+      }
+    }
+    return { bodySection, appendText, appendTokens }
   }
 
   // ---------------------------------------------------------------- graph ---

@@ -140,7 +140,7 @@ const granularSpec = [
   },
   {
     name: 'mem_query', op: 'query', title: 'MemAi: ranked search',
-    description: 'Ranked symbol/page hits with snippets, no bodies (default ~65 tokens); rg: true unions a ripgrep body sweep for content the index does not page; body: true also returns the top symbol body with next-best candidates beside it — locate and read in one call, and a wrong pick costs one fault. Use to locate a symbol or feature, then fetch the winner with mem_fault. Do not run many tiny queries instead of one full read.',
+    description: 'Ranked symbol/page hits with snippets, no bodies (default ~65 tokens); matching is stem-tolerant and test-file hits cannot flood the top slots; rg: true unions a ripgrep body sweep for content the index does not page; body: true also returns the top symbol body with next-best candidates beside it — locate and read in one call, and a wrong pick costs one fault. Use to locate a symbol or feature, then fetch the winner with mem_fault. Do not run many tiny queries instead of one full read.',
     inputSchema: { type: 'object', properties: { q: { type: 'string' }, k: { type: 'integer', minimum: 1, maximum: 20 }, rg: { type: 'boolean' }, body: { type: 'boolean' }, budget: { type: 'integer', minimum: 1, maximum: 1200 } }, required: ['q'], additionalProperties: false },
   },
   {

@@ -213,6 +213,74 @@ test('symbol search splits multi-word queries and ranks by specificity', async (
   } finally { store.close() }
 })
 
+test('symbolSearch stems reaches morphologically distant identifiers on opt-in', async () => {
+  // The 0.14 residual: "calibrate" never lexically matches setCalibration /
+  // calibrationReport, so src/calibration.js cannot rank at all. The stem
+  // pass (opt-in, ranking path only) must reach them without letting stem
+  // rows outrank exact-form matches.
+  const dir = tempDir()
+  cleanup.push(dir)
+  const root = path.join(dir, 'project')
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'stem-fixture', version: '1.0.0' }, null, 2))
+  fs.writeFileSync(path.join(root, 'src', 'estimate.js'), 'export function estimateTokens(text) { return text.length }\n')
+  fs.writeFileSync(path.join(root, 'src', 'calibration.js'), 'export function setCalibration(cpt) { return cpt }\nexport function calibrationReport() { return {} }\n')
+  const store = new MemoryStore({ dbPath: path.join(root, '.memai', 'mem.db'), root })
+  store.setMeta('root', root)
+  const pages = new MemoryPages({ store, root })
+  try {
+    await pages.index({ maxFiles: 500 })
+    // Precondition: the lexical pass has rows (estimateTokens) but no calibration* rows.
+    const lexical = store.symbolSearch('calibrate chars per token', { limit: 20 })
+    assert.ok(lexical.some((s) => s.name === 'estimateTokens'), `lexical pass must serve the shared-term row: ${JSON.stringify(lexical.slice(0, 5))}`)
+    assert.ok(!lexical.some((s) => /calibration/i.test(s.name)), 'lexical pass must not match calibration* names')
+
+    const stemmed = store.symbolSearch('calibrate chars per token', { limit: 20, stems: true })
+    assert.ok(stemmed.some((s) => s.path === 'src/calibration.js' && s.name === 'setCalibration'), `stem pass must reach setCalibration: ${JSON.stringify(stemmed.slice(0, 5))}`)
+    assert.ok(stemmed.some((s) => s.name === 'calibrationReport'), 'stem pass reaches every stem-matched row')
+
+    // Exact-form contract: a row matching the raw term outranks stem-only rows.
+    const exact = store.symbolSearch('estimateTokens', { limit: 20, stems: true })
+    assert.equal(exact[0]?.name, 'estimateTokens', 'exact match keeps rank 1 over stem rows')
+  } finally { store.close() }
+})
+
+test('test-path hits cap at two in the ranked top so tests cannot flood the slots', async () => {
+  // The 0.14 residual: graph-relation queries whose vocabulary lives in test
+  // names flooded all five slots with test-path hits (×0.4 each) and pushed
+  // the implementation file out of the visible top entirely.
+  const dir = tempDir()
+  cleanup.push(dir)
+  const root = path.join(dir, 'project')
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'test'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'flood-cap-fixture', version: '1.0.0' }, null, 2))
+  fs.writeFileSync(path.join(root, 'src', 'graph.js'), 'export function importGraph() { return { nodes: [], edges: [] } }\n')
+  for (const name of ['aa', 'bb', 'cc', 'dd']) {
+    fs.writeFileSync(path.join(root, 'test', `${name}.test.js`), `export function graphImportProbe${name.toUpperCase()}() { return "graph import chain cycle" }\n`)
+  }
+  const store = new MemoryStore({ dbPath: path.join(root, '.memai', 'mem.db'), root })
+  store.setMeta('root', root)
+  const pages = new MemoryPages({ store, root })
+  try {
+    await pages.index({ maxFiles: 500 })
+    const r = pages.query('graph import chain cycle', { k: 5 })
+    const paths = r.hits.map((h) => h.path ?? '')
+    const isTest = (p) => /(^|\/)test\//.test(p)
+    const nonTest = paths.map((p, i) => (isTest(p) ? null : i)).filter((i) => i !== null)
+    const tests = paths.map((p, i) => (isTest(p) ? i : null)).filter((i) => i !== null)
+    assert.ok(nonTest.length >= 1, `the implementation file must be present: ${paths.join(', ')}`)
+    // The contract is ordering, not slot arithmetic: with more tests than
+    // slots, tail tests legitimately fill remaining slots — but a 3rd+ test
+    // hit may never rank above a non-test hit.
+    for (const t of tests.slice(2)) {
+      for (const n of nonTest) {
+        assert.ok(t > n, `3rd+ test hit (rank ${t + 1}, ${paths[t]}) must rank below every non-test hit (rank ${n + 1}, ${paths[n]})`)
+      }
+    }
+  } finally { store.close() }
+})
+
 test('rg cap is rarity-first: rare and multi-term lines beat generic floods', async () => {
   const { store, pages } = await floodProject()
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

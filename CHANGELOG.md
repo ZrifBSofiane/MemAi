@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] — 2026-12-05
+
+The ranking round: three levers against the extended-eval residuals, each
+under pre-registered gates (`bench/EVAL-0.15.0.md`). Two shipped, one
+discarded with its evidence.
+
+### Changed
+
+- **Stem-tolerant symbol search** (ranking path): `calibrate` now reaches
+  `calibration`-named identifiers when no indexed identifier contains the
+  surface form. Stem rows weigh 0.8 under the original term's idf; heading
+  rows are excluded (stemming prose headings amplified docs noise past the
+  docs cap). Extended eval: index recall 33 → 35/40 (MRR 0.63 → 0.68),
+  hybrid 37 → 39/40 (98%, MRR 0.59 → 0.62), shipped top-1 7 → 8/12, zero
+  regressions.
+- **Test-flood cap**: at most two test-path hits keep their ranked position;
+  3rd+ test hits rank behind every non-test hit. Neutral recall, hybrid MRR
+  +0.02, pins the `navigation.test.mjs` flood class by deterministic probe.
+- Instruction surfaces updated (skill Locate step, `mem_query` schema).
+
+### Discarded (measured, not shipped)
+
+- **Graph-intent import-neighborhood channel**: detection + 1-hop import
+  neighbours as boosted page hits. Measured harm — index recall 35 → 33,
+  two baseline hits flipped to misses, one body right→wrong. The channel is
+  direction-blind and needs name-evidence on the neighbour before any boost;
+  deterministic probe preserved in `bench/EVAL-0.15.0.md`.
+
 ## [0.14.0] — 2026-12-05
 
 Same discipline as every round: gate first, ship only what passes, record what
