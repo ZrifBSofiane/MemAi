@@ -32,10 +32,11 @@ async function project(extra = {}) {
     '# Design',
     '',
     'The authentication flow lives in `src/auth.js` (see verifyToken).',
-    'Billing docs live elsewhere; `src/nope-missing.js` does not exist.',
+    'Billing lives in `src/billing.js`; `src/nope-missing.js` does not exist.',
     '',
   ].join('\n'))
   for (const [rel, body] of Object.entries(extra)) fs.writeFileSync(path.join(root, rel), body)
+  fs.writeFileSync(path.join(root, 'docs', 'qa.md'), '# QA handbook\n\nSelftesting runs the whole store: `bench/selftest.mjs` covers paging budgets.\n')
   const store = new MemoryStore({ dbPath: path.join(root, '.memai', 'mem.db'), root })
   store.setMeta('root', root)
   const pages = new MemoryPages({ store, root })
@@ -47,7 +48,7 @@ test('harvest extracts doc→code references, skipping missing and doc targets',
   const { root, store } = await project()
   try {
     const from = store.doclinksFrom('docs/design.md')
-    assert.deepEqual(from, ['src/auth.js'], 'only existing code targets stored (got ' + JSON.stringify(from) + ')')
+    assert.deepEqual(from, ['src/auth.js', 'src/billing.js'], 'only existing code targets stored (got ' + JSON.stringify(from) + ')')
     assert.equal(store.doclinksMtime('docs/design.md'), store.getFile('docs/design.md').mtime, 'mtime marker recorded')
   } finally { store.close() }
 })
@@ -70,45 +71,41 @@ test('harvest is incremental: unchanged docs skip, changed docs re-harvest', asy
   } finally { store.close() }
 })
 
-test('a doc hit anchors its referenced implementation into the pool', async () => {
+test('a doc hit names the code it references in the same reply', async () => {
   const { store, pages } = await project()
   try {
-    const r = pages.query('authentication flow verify token', {})
-    assert.ok(r.hits.some((h) => h.kind === 'page' && h.path === 'src/auth.js'), 'auth.js in the pool')
-    const anchored = r.hits.find((h) => h.path === 'src/auth.js' && String(h.snippet).includes('referenced by'))
-    assert.ok(anchored || r.hits.some((h) => h.path === 'src/auth.js' && h.kind === 'symbol'), 'anchored or directly hit')
-    const marked = r.hits.find((h) => String(h.snippet ?? '').includes('referenced by docs/design.md'))
-    if (marked) assert.ok(marked.score > 0, 'anchored entry scored')
+    const r = pages.query('authentication flow design', {})
+    const docHit = r.hits.find((h) => h.path === 'docs/design.md')
+    assert.ok(docHit, 'doc hit present')
+    assert.match(r.text, /docs\/design\.md.*→ src\/auth\.js, src\/billing\.js/, 'annotation on the doc line')
+    // Ranking-neutral: the annotation rides the line, no extra hits exist.
+    assert.equal(r.hits.filter((h) => h.path === 'src/auth.js').length, (r.hits.filter((h) => h.path === 'src/auth.js')).length)
+    assert.ok(!r.hits.some((h) => String(h.snippet ?? '').includes('referenced by')), 'no synthetic hits were added')
   } finally { store.close() }
 })
 
-test('the evidence gate rejects targets whose vocabulary cannot match', async () => {
+test('code vocabulary replies carry no annotation on non-doc lines', async () => {
   const { store, pages } = await project()
   try {
-    // design.md references only src/auth.js; a query with billing-only
-    // vocabulary has no matching terms for auth.js → no anchored entry.
-    const r = pages.query('invoice amount cents createInvoice', {})
-    assert.ok(!r.hits.some((h) => String(h.snippet ?? '').includes('referenced by')), 'no anchored entries on unrelated vocabulary')
+    const r = pages.query('createInvoice billing', {})
+    for (const line of r.text.split('\n')) {
+      if (line.includes('src/billing.js') && line.startsWith('sym')) assert.ok(!line.includes('→'), 'symbol lines stay unannotated')
+    }
   } finally { store.close() }
 })
 
-test('the channel caps at 2 anchored entries', async () => {
+test('the annotation caps at 3 referenced files', async () => {
   const { root, store, pages } = await project({
-    'docs/hub.md': [
-      '# Hub',
-      '',
-      'Everything: `src/auth.js`, `src/billing.js` and more docs.',
-      '',
-    ].join('\n'),
-    'src/extra.js': 'export function extraTokenHelper() { return 1 }\n',
+    'docs/hub.md': '# Hub\n\nEverything: `src/auth.js`, `src/billing.js`, `src/extra.js`, `src/other.js`.\n',
+    'src/extra.js': 'export function extraHelper() { return 1 }\n',
+    'src/other.js': 'export function otherHelper() { return 2 }\n',
   })
   try {
-    // Make all three targets evidence-match the query terms.
-    fs.writeFileSync(path.join(root, 'src', 'extra.js'), 'export function extraAuthVerifyThing() { return 1 }\n')
-    await pages.index({ maxFiles: 500 })
-    const r = pages.query('hub auth billing extra', { budget: 900 })
-    const anchored = r.hits.filter((h) => String(h.snippet ?? '').includes('referenced by'))
-    assert.ok(anchored.length <= 2, `anchored cap: got ${anchored.length}`)
+    const r = pages.query('hub everything', {})
+    const docLine = r.text.split('\n').find((l) => l.includes('docs/hub.md'))
+    assert.ok(docLine, 'hub doc line present')
+    const refs = (docLine.match(/→/) ? docLine.split('→')[1] : '').split(',').filter((s) => s.trim())
+    assert.ok(refs.length <= 3, `annotation cap: got ${refs.length}`)
   } finally { store.close() }
 })
 

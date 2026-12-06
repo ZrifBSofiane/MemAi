@@ -838,9 +838,6 @@ export class MemoryPages {
     // Zero hits may be staleness (the code was just written): heal the changed
     // files once and retry before falling through to the ripgrep pass.
     if (!hits.length && this._healChangedFiles()) gatherIndex()
-    // Doc-anchored channel (0.19): docs a query surfaces point at the code
-    // they describe — pull those implementations into the pool (0.19).
-    this._docAnchored(hits, terms)
     let rgNote = null
     // A body-only string (error text, literal) is invisible to the signature
     // index. When the index finds nothing, run the existing ripgrep pass
@@ -949,7 +946,7 @@ export class MemoryPages {
     } else {
       for (const h of top) {
         if (h.kind === 'note') { lines.push(noteLine(h)); continue }
-        lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}`)
+        lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}${h.path && isDocPath(h.path) ? this._docRefNote(h.path) : ''}`)
       }
     }
     // Miss facts: which query terms matched nothing (so the agent can rephrase
@@ -1027,32 +1024,19 @@ export class MemoryPages {
   }
 
   /**
-   * Doc-anchored channel (0.19): when a query surfaces doc pages, the code
-   * files those docs reference (doclinks, harvested at index time) become
-   * candidate pages — the implementation a doc describes enters the pool
-   * instead of hiding behind the docs' 0.4 page cap. Evidence-gated with the
-   * 0.16 neighbour gate (hosted symbols or path segments must stem-match a
-   * query term — a link alone qualifies nothing), capped at 2 entries, scored
-   * pageScore + 0.3.
+   * Doc-hit annotation (0.19, the shipped form of the doclink round): a doc
+   * hit's reply line names the code files the doc references (capped at 3) —
+   * the implementation pointer rides in the same call. The first form of this
+   * round added the references as ranked hits and the gf19 gate discarded it
+   * (index MRR −0.02, body top-1 −1 via _bodyPick preferred-set bias); the
+   * stem pass also reaches nearly every constructible target, so the channel
+   * form's independent-value window proved empty. Annotation is
+   * ranking-neutral by construction: hits, order and scores are untouched.
    */
-  _docAnchored(hits, terms) {
-    const present = new Set(hits.map((h) => h.path).filter(Boolean))
-    const docs = []
-    for (const h of hits) {
-      if (h.path && isDocPath(h.path) && !docs.includes(h.path)) docs.push(h.path)
-      if (docs.length >= 3) break
-    }
-    if (!docs.length) return
-    let added = 0
-    for (const d of docs) {
-      for (const target of this.store.doclinksFrom(d)) {
-        if (added >= 2 || present.has(target) || isTestPath(target) || isDocPath(target)) continue
-        if (!neighbourEvidence(target, terms, this.store)) continue
-        hits.push({ pageId: `file:${target}`, kind: 'page', path: target, symbol: null, line: null, snippet: `(referenced by ${d})`, score: Math.round((pageScore(target, terms) + 0.3) * 1000) / 1000 })
-        present.add(target)
-        added++
-      }
-    }
+  _docRefNote(path) {
+    const targets = this.store.doclinksFrom(path)
+    if (!targets.length) return ''
+    return ` → ${targets.slice(0, 3).join(', ')}`
   }
 
   /**
