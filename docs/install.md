@@ -19,28 +19,25 @@ the CLI the store is always the same: `.memai/mem.db` inside the project, resolv
 - A repository to index. `git` is recommended (file discovery uses
   `git ls-files` when available) but not required.
 
-## Install today
+## Install
 
-**`memai-cli` is not published on npm yet** (the name is reserved for the
-first publish — `npx`/`npm i -g memai-cli` commands 404 until then). Install
-from this repo; both forms work today:
+**`memai-cli` is live on npm** (published at 0.18.0 — `npx`/`npm i -g memai-cli`
+work as written everywhere below and in `adapters/*/config.json`):
 
 ```bash
-# global bin, straight from GitHub (no build step, no runtime dependencies)
-npm i -g github:ZrifBSofiane/MemAi
+# global bin (no build step, no runtime dependencies)
+npm i -g memai-cli
 memai init --agent all
 ```
 
 ```bash
-# or run from a clone without installing anything
-node bin/memai.mjs init --agent all     # every `memai …` example below works as `node bin/memai.mjs …`
+# or run ad hoc without installing anything
+npx -y memai-cli init --agent all     # every `memai …` example below works as `npx -y memai-cli …`
 ```
 
-The `npx -y memai-cli …` / `npm i -g memai-cli` forms in the per-agent
-sections below (and in `adapters/*/config.json`) are the intended published
-form — they go live unchanged at the first publish. On a machine with the
-GitHub install, the same snippets work with `memai` (or `node
-<checkout>/bin/memai.mjs`) in place of the npx prefix.
+Prefer the repo? Both GitHub forms still work: `npm i -g
+github:ZrifBSofiane/MemAi`, or clone and run `node bin/memai.mjs …` in
+place of the `memai` prefix.
 
 Default posture since 0.14: the **CLI is the primary surface** and needs
 zero configuration; MCP registration is per-host and optional; global hooks

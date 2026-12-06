@@ -232,10 +232,8 @@ hundreds of tokens, not thousands.
 
 ## Quick start
 
-> **npm publish is pending.** Until `memai-cli` is on npm, install straight from
-> this repo — `npm i -g github:ZrifBSofiane/MemAi` — or clone it and run
-> `node bin/memai.mjs …`. The `npx` commands below are the intended published
-> form (the `memai-cli` name was free on npm at release time).
+> **Live on npm:** `memai-cli@0.18.0` is published — the `npx` commands below work
+> as written. Prefer a global install? `npm i -g memai-cli`, then plain `memai …`.
 
 ```bash
 # 1. Create the store, index the repo, install the Agent Skills package,
@@ -258,9 +256,8 @@ npx -y memai-cli diff --since <version> --faults verifyToken  # delta + the chan
 Or install once — there is nothing to compile and no runtime dependency:
 
 ```bash
-npm i -g github:ZrifBSofiane/MemAi   # today: install straight from this repo
+npm i -g memai-cli   # published — nothing to compile, no runtime dependency
 memai init --agent all
-# after the first npm publish, `npm i -g memai-cli` works unchanged
 ```
 
 `init` writes an idempotent instruction block between
