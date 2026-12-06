@@ -4,7 +4,7 @@ description: Use MemAi's paged memory in a repository with a .memai store instea
 license: MIT
 compatibility: Requires a project with a MemAi store (`memai init`, Node >= 22.13) and either the `mem` MCP tool or the `memai` CLI on PATH. Local-only; no network. Works in Agent Skills clients including Claude Code, OpenCode, Codex, ZCode, DSH and generic SKILL.md hosts.
 metadata:
-  version: "0.17.0"
+  version: "0.18.0"
   docs: https://github.com/ZrifBSofiane/MemAi
   pager: .memai/mem.db
 ---
@@ -50,7 +50,8 @@ the alternative is reading whole files into context.
 - You want to know whether the index can be trusted: `memai eval` over `.memai/eval.json`
   fixtures (recall@k + MRR per mode) and `miss --stats` for organic misses.
 - Other agents are working in the same repo: `note`, `post`, `inbox` share page ids and short
-  state without pasting file bodies.
+  state without pasting file bodies. Notes matching a `query` rank in its reply (capped at 2), so
+  recorded decisions surface in the locate step instead of costing an inbox round-trip.
 
 ## Do not use MemAi when
 
@@ -70,7 +71,8 @@ the alternative is reading whole files into context.
 2. **Locate.** `{"op":"query","q":"verify token"}` (CLI: `memai query "verify token"`) returns
    ranked pages and symbols with snippets. Do not read content with `query`; it is a finder.
    Matching is stem-tolerant (`calibrate` reaches `calibration`-named identifiers), and
-   test-file hits cannot flood the top slots over implementation files. Import-graph questions
+   test-file hits cannot flood the top slots over implementation files. Board notes matching the
+   terms rank in the reply (capped at 2) — a recorded decision answers in this one call. Import-graph questions
    ("who imports X", "blast radius") also surface the implementation from one import edge away.
    Add `"body": true` (CLI `--body`) to get the top symbol's body in the same call — one model
    turn instead of query + fault; the reply names next-best candidates, so correcting a wrong

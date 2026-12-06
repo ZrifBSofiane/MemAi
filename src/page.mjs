@@ -808,7 +808,8 @@ export class MemoryPages {
     let hits = []
     const seen = new Set()
     const push = (h) => {
-      const key = h.pageId + '|' + (h.symbol || '')
+      // Notes dedupe per message (two notes can share a board topic).
+      const key = h.kind === 'note' ? `${h.pageId}#${h.noteSeq}` : h.pageId + '|' + (h.symbol || '')
       if (seen.has(key)) return
       seen.add(key)
       hits.push(h)
@@ -826,6 +827,12 @@ export class MemoryPages {
           push({ pageId: p.pageId, kind: 'page', path: p.path, symbol: null, line: null, snippet: p.snippet, score: pageScore(p.path, terms) })
         }
       }
+      // Board notes (0.18): agent-curated knowledge lives in the messages
+      // table, invisible to FTS. A matched note answers "what did we decide"
+      // in one call instead of a miss + inbox hunt — but enters the pool
+      // boost-limited and hard-capped (_capNotes) so notes can never flood
+      // code results.
+      if (!kind) for (const h of this._noteHits(q)) push(h)
     }
     gatherIndex()
     // Zero hits may be staleness (the code was just written): heal the changed
@@ -857,21 +864,8 @@ export class MemoryPages {
     // One ranked pool with deterministic tie-breaks (score, shorter path, path,
     // line): generic floods can no longer crowd out the right file before rank k.
     hits.sort((a, b) => b.score - a.score || (a.path?.length ?? 0) - (b.path?.length ?? 0) || (a.path ?? '').localeCompare(b.path ?? '') || (a.line ?? 0) - (b.line ?? 0))
-    // Test-flood cap (0.15): a query whose vocabulary lives in test names can
-    // fill every slot with ×0.4-demoted test hits and hide the implementation
-    // entirely ("reverse importer chains cycle" class). At most two test-path
-    // hits keep their sorted position; the rest move behind all non-test hits
-    // (stable order, still reachable).
-    const kept = []
-    const testTail = []
-    let testKept = 0
-    for (const h of hits) {
-      if (h.path && isTestPath(h.path)) {
-        if (testKept++ < 2) kept.push(h)
-        else testTail.push(h)
-      } else kept.push(h)
-    }
-    if (testTail.length) hits = [...kept, ...testTail]
+    hits = this._capTests(hits)
+    hits = this._capNotes(hits)
     // Graph-intent channel v2 (0.16): a query naming import-graph relations
     // pulls the top hits' one-hop import neighbours — but only files that
     // carry their own query evidence (hosted symbols stem-matching a term, or
@@ -942,11 +936,16 @@ export class MemoryPages {
    * the rg note. Returns { text, tokens, truncated, unmatchedTerms }.
    */
   _queryReply(q, top, hits, terms, { budget, rgNote = null, swept = null } = {}) {
+    const noteLine = (h) => `note ${h.pageId}#${h.noteSeq}  <${h.noteAgent}> ${(h.snippet || '').slice(0, 80)}`
     const lines = [`# query "${q}" — ${top.length} hit${top.length === 1 ? '' : 's'} (${swept ? `swept whole: ${swept.files.length} file(s), ~${swept.tokens} tok` : 'use fault <symbol> or get <pageId>'})`]
     if (swept) {
       lines.push(swept.text)
+      // Notes are store knowledge, not file bodies — they survive a swept
+      // reply (the sweep only replaces the file descriptors).
+      for (const h of top) if (h.kind === 'note') lines.push(noteLine(h))
     } else {
       for (const h of top) {
+        if (h.kind === 'note') { lines.push(noteLine(h)); continue }
         lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}`)
       }
     }
@@ -970,6 +969,58 @@ export class MemoryPages {
     // (default 400) query budget would truncate the bodies it just served.
     const r = clampText(lines.join('\n'), swept ? Math.max(budget, swept.tokens) : budget)
     return { text: r.text, tokens: r.tokens, truncated: r.truncated, unmatchedTerms }
+  }
+
+  /**
+   * Test-flood cap (0.15): a query whose vocabulary lives in test names can
+   * fill every slot with ×0.4-demoted test hits and hide the implementation
+   * entirely ("reverse importer chains cycle" class). At most two test-path
+   * hits keep their sorted position; the rest move behind all non-test hits
+   * (stable order, still reachable).
+   */
+  _capTests(hits) {
+    const kept = []
+    const tail = []
+    let keptCount = 0
+    for (const h of hits) {
+      if (h.path && isTestPath(h.path)) {
+        if (keptCount++ < 2) kept.push(h)
+        else tail.push(h)
+      } else kept.push(h)
+    }
+    return tail.length ? [...kept, ...tail] : hits
+  }
+
+  /**
+   * Note-flood cap (0.18): at most two note hits keep their sorted position;
+   * the rest move behind all non-note hits (same shape as _capTests, different
+   * content class). A board full of same-vocabulary notes must not crowd out
+   * the implementation.
+   */
+  _capNotes(hits) {
+    const kept = []
+    const tail = []
+    let keptCount = 0
+    for (const h of hits) {
+      if (h.kind === 'note') {
+        if (keptCount++ < 2) kept.push(h)
+        else tail.push(h)
+      } else kept.push(h)
+    }
+    return tail.length ? [...kept, ...tail] : hits
+  }
+
+  /**
+   * Board-note gather (0.18): lexical matches from the messages table,
+   * boost-limited (0.5 + 0.15 per matched term) — above doc pages, below
+   * strong symbol and path matches.
+   */
+  _noteHits(q) {
+    const out = []
+    for (const n of this.store.searchNotes(q, { limit: 4 })) {
+      out.push({ pageId: `board:${n.topic}`, kind: 'note', path: null, symbol: null, line: null, noteSeq: n.seq, noteAgent: n.agent, snippet: n.snippet, score: Math.round((0.5 + 0.15 * n.matched) * 1000) / 1000 })
+    }
+    return out
   }
 
   /**

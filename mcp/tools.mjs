@@ -78,7 +78,7 @@ function memInputSchema() {
       budget: { type: 'integer', minimum: 1, maximum: 4000, description: 'Token budget for this response; defaults are tuned, pass a smaller budget for a cheap peek.' },
       maxFiles: { type: 'integer', minimum: 1, maximum: 100000, description: 'index: cap on indexed files.' },
       force: { type: 'boolean', description: 'index: re-extract files even when unchanged.' },
-      q: { type: 'string', description: 'query: search terms or a symbol name. miss: the query that failed. sweep with q: serve the query\'s hit files whole.' },
+      q: { type: 'string', description: 'query: search terms or a symbol name. Board notes matching the terms rank in the reply (capped at 2). miss: the query that failed. sweep with q: serve the query\'s hit files whole.' },
       files: { type: 'string', description: 'sweep: comma-separated paths to serve whole (sweep --files a,b).' },
       k: { type: 'integer', minimum: 1, maximum: 20, description: 'query: number of ranked hits (default 5).' },
       rg: { type: 'boolean', description: 'query: also union a ripgrep pass over file bodies (ground-truth net for content the index does not page).' },
@@ -141,7 +141,7 @@ const granularSpec = [
   },
   {
     name: 'mem_query', op: 'query', title: 'MemAi: ranked search',
-    description: 'Ranked symbol/page hits with snippets, no bodies (default ~65 tokens); matching is stem-tolerant, test-file hits cannot flood the top slots, and import-graph questions surface the implementation from one import edge away; rg: true unions a ripgrep body sweep for content the index does not page; body: true also returns the top symbol body with next-best candidates beside it — locate and read in one call, and a wrong pick costs one fault. Use to locate a symbol or feature, then fetch the winner with mem_fault. Do not run many tiny queries instead of one full read.',
+    description: 'Ranked symbol/page hits with snippets, no bodies (default ~65 tokens); matching is stem-tolerant, test-file hits cannot flood the top slots, board notes matching the terms rank in the pool (capped at 2 — decisions and handoffs surface without an inbox round-trip), and import-graph questions surface the implementation from one import edge away; rg: true unions a ripgrep body sweep for content the index does not page; body: true also returns the top symbol body with next-best candidates beside it — locate and read in one call, and a wrong pick costs one fault. Use to locate a symbol or feature, then fetch the winner with mem_fault. Do not run many tiny queries instead of one full read.',
     inputSchema: { type: 'object', properties: { q: { type: 'string' }, k: { type: 'integer', minimum: 1, maximum: 20 }, rg: { type: 'boolean' }, body: { type: 'boolean' }, budget: { type: 'integer', minimum: 1, maximum: 1200 } }, required: ['q'], additionalProperties: false },
   },
   {
