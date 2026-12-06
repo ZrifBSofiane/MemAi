@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] — 2026-12-06
+
+The graph-intent round — with a finding that reframed it: **the
+graph-intent miss class was already closed** by 0.15's stem pass on a fresh
+corpus (the 0.14-residuals list was corpus-stale). The v2 channel shipped
+anyway on measured body-recovery wins (`bench/EVAL-0.16.0.md`).
+
+### Changed
+
+- **Graph-intent neighbour channel v2.** On queries naming import-graph
+  relations (≥2 graph terms, or one unambiguous), the top hits' one-hop
+  import neighbours enter the pool — but only files carrying their own
+  query evidence (hosted symbol stem match or non-generic path segment),
+  ranked by matched-term count. Ranking-neutral on the fixtures; body
+  top-1 23 → 24/40, unrecoverable 5 → 4, mean calls 1.43 → 1.40, zero
+  regressions. The 0.15 failure modes are structurally excluded: edge
+  existence alone qualifies nothing, and evidence count breaks
+  equal-score crowding.
+- Instruction surfaces updated (skill Locate step, `mem_query` schema).
+
+### Fixed
+
+- Fixture lesson recorded: implementation modules must name their domain
+  concepts for any evidence gate to see them (`bench/EVAL-0.16.0.md`).
+
 ## [0.15.0] — 2026-12-05
 
 The ranking round: three levers against the extended-eval residuals, each
