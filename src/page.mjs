@@ -1027,6 +1027,35 @@ export class MemoryPages {
   }
 
   /**
+   * Doc-anchored channel (0.19): when a query surfaces doc pages, the code
+   * files those docs reference (doclinks, harvested at index time) become
+   * candidate pages — the implementation a doc describes enters the pool
+   * instead of hiding behind the docs' 0.4 page cap. Evidence-gated with the
+   * 0.16 neighbour gate (hosted symbols or path segments must stem-match a
+   * query term — a link alone qualifies nothing), capped at 2 entries, scored
+   * pageScore + 0.3.
+   */
+  _docAnchored(hits, terms) {
+    const present = new Set(hits.map((h) => h.path).filter(Boolean))
+    const docs = []
+    for (const h of hits) {
+      if (h.path && isDocPath(h.path) && !docs.includes(h.path)) docs.push(h.path)
+      if (docs.length >= 3) break
+    }
+    if (!docs.length) return
+    let added = 0
+    for (const d of docs) {
+      for (const target of this.store.doclinksFrom(d)) {
+        if (added >= 2 || present.has(target) || isTestPath(target) || isDocPath(target)) continue
+        if (!neighbourEvidence(target, terms, this.store)) continue
+        hits.push({ pageId: `file:${target}`, kind: 'page', path: target, symbol: null, line: null, snippet: `(referenced by ${d})`, score: Math.round((pageScore(target, terms) + 0.3) * 1000) / 1000 })
+        present.add(target)
+        added++
+      }
+    }
+  }
+
+  /**
    * Pick and materialise the body for `query --body` (0.14 candidates design,
    * unchanged pick semantics): same scorer, same pool, same sort. Returns the
    * body section plus the text/token deltas to append to the query reply.

@@ -4,6 +4,38 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] — 2026-12-06
+
+The doclink round (round C of the approved Obsidian-techniques
+sequence): markdown cross-references become soft edges. Obsidian's
+wiki-link idea ported to code — a doc that names a concept anchors the
+file that implements it.
+
+### Added
+
+- **Doclink harvest** (`harvestDoclinks`, called from `finalizeIndex`):
+  every indexed markdown file is scanned for references to indexed code
+  paths; matches are stored in a new `doclinks` table. Incremental by
+  mtime (unchanged docs reuse their links, changed docs re-harvest,
+  deleted docs are pruned) — a self-heal re-index pays only for the
+  changed file.
+- **Doc-anchored channel in `query`** (`_docAnchored`): when a query
+  surfaces doc pages, the code files those docs reference become
+  candidate pages — scored `pageScore + 0.3`, capped at 2 entries, and
+  gated by the 0.16 neighbour evidence gate (hosted symbols or path
+  segments must stem-match a query term; a link alone qualifies
+  nothing). Live check: the long-standing "self test store paging
+  budgets" miss now ranks `bench/selftest.mjs` first, with anchored
+  entries marked `(referenced by <doc>)`.
+- The imports table is untouched: `graph`/`affected` answers remain
+  strictly import-based; doclinks are a separate, query-only channel.
+
+### Gates
+
+- 203/203 tests (8 new doclink suites), selftest 18/18.
+- Fresh-index A/B and records: [`bench/EVAL-0.19.0.md`](bench/EVAL-0.19.0.md)
+  and [`bench/BENCHMARK-0.19.0-graphify.md`](bench/BENCHMARK-0.19.0-graphify.md).
+
 ## [0.18.0] — 2026-12-06
 
 The note-ranking round (round B of the approved Obsidian-techniques

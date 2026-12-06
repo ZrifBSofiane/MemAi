@@ -435,7 +435,7 @@ export function renderProjectCard({ root, files, records, version, commands, ent
   }
   lines.push('paging protocol (token-cheap; bodies are demand-paged):')
   lines.push('  map            symbol map of every file, <=3500 tok')
-  lines.push('  query <q>      5 ranked page/page hits (~60 tok each; small unions come back whole, matching board notes rank capped)')
+  lines.push('  query <q>      5 ranked page/page hits (~60 tok each; small unions come back whole, matching notes rank capped, docs anchor their code)')
   lines.push('  sweep          whole files in one call when they fit ~2500 tok (small corpora)')
   lines.push('  get file:<p>   per-file signatures, <=1200 tok')
   lines.push('  fault <sym>    one symbol body slice, <=1200 tok (path#sym, path:line also work)')
