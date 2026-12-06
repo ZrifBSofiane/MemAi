@@ -12,6 +12,45 @@ OpenCode, ZCode and DeepSeek Harness.
 npm package: `memai-cli` · CLI binary: `memai` · MCP binary: `memai-mcp` ·
 store: `.memai/` · root env: `MEMAI_ROOT`.
 
+## In plain words
+
+MemAi is a tool that lets an AI assistant answer questions about your codebase
+from a small local index, so it reads tiny relevant pieces of code instead of
+whole files — saving tokens, staying up to date automatically, and remembering
+notes between sessions.
+
+**Why MemAi instead of graphify or Obsidian?** Choose MemAi over graphify
+because it doesn't just map your code — it answers the questions with real code
+bodies, and over Obsidian because it's built for an AI: always up to date with
+zero human note-writing, and complete where a hand-written vault simply isn't
+(9/9 vs 6/9).
+
+## Head-to-head, measured
+
+Same nine benchmark flows, estimator `ceil(chars/3.966)`; sources:
+[`bench/BENCHMARK-0.18.0-graphify.md`](bench/BENCHMARK-0.18.0-graphify.md) and
+[`bench/OBSIDIAN.md`](bench/OBSIDIAN.md).
+
+| # | scenario | graphify | Obsidian¹ | MemAi 0.18 | Δ MemAi vs graphify |
+|---|---|---:|---:|---:|---:|
+| B1 | how/body — watch debounce | 1,146 | 0² | 1,303 | +157 |
+| B2 | callers — indexFiles | 425 | n/a³ | 225 | −200 |
+| B3 | reverse-deps — resolveDb | 1,946 | n/a³ | 189 | −1,757 |
+| B4 | import-chain — shortest | 49 | 0² | 39 | −10 |
+| B5 | body-only — "circuit breaker" | 7 (miss) | 0² | 236 | +229 |
+| B6 | locate+body — estTokens | 446 | 0² | 67 | −379 |
+| B7 | answer after an edit | 1,625 | 562² | 73 | −1,552 |
+| B8 | one complete body (`query`) | 2,279 | n/a³ | 1,927 | −352 |
+| B9 | wrong pick + recovery | 1,770 | 0² | 2,415 | +645 |
+| | **knowledge load (once)** | — | 1,927 | card+sweep ≈ 2,688⁴ | — |
+| | **totals** | **9,693** | **2,489** | **6,474** | **−3,219 (1.50×)** |
+
+¹ Obsidian = recorded 12-note-vault arm: 1,927 tok read-all once, then answers
+free from context. ² 0 tok after the initial read-all; B7 additionally required
+an agent-authored note (562 tok). ³ n/a = the vault never authored these
+answers (B2, B3, B8 unanswerable; 6/9 complete vs 9/9). ⁴ small-corpus sweep
+arm; on the 106-file bench corpus MemAi pages per-flow (numbers in the rows).
+
 ## The problem, in one measurement
 
 On one completed two-agent coding task (170 model steps, 32.8M tokens billed):
