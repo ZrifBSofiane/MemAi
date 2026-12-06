@@ -11,7 +11,7 @@ import { MemoryStore } from './store.mjs'
 import { MemoryPages, DEFAULTS } from './page.mjs'
 import { estTokens } from './tokens.mjs'
 
-export const VERSION = '0.19.0'
+export const VERSION = '0.18.0'
 
 const HELP = `MemAi CLI  (tokens are the currency; every response has a token count)
 
@@ -36,8 +36,7 @@ const HELP = `MemAi CLI  (tokens are the currency; every response has a token co
   get <pageId> [--budget 1200]    page text (file:<path> | project.card | project.map | board:<t>)
                                  comma-separate to batch: get file:a.js,file:b.js
   query <terms> [--k 5] [--budget 400] [--rg] [--body]   ranked hits, snippets only;
-                                 board notes matching the terms rank in the pool (capped at 2);
-                                 docs a query surfaces anchor the code they reference
+                                 board notes matching the terms rank in the pool (capped at 2)
                                  --rg unions a ripgrep body sweep (catches what the index does not page)
                                  --body also returns the top symbol's body (one call, one turn)
   fault <sym | path#sym | path:line | path> [--budget 600] [--deep]   one slice;

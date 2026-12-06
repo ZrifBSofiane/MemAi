@@ -946,7 +946,7 @@ export class MemoryPages {
     } else {
       for (const h of top) {
         if (h.kind === 'note') { lines.push(noteLine(h)); continue }
-        lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}${h.path && isDocPath(h.path) ? this._docRefNote(h.path) : ''}`)
+        lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}`)
       }
     }
     // Miss facts: which query terms matched nothing (so the agent can rephrase
@@ -1021,22 +1021,6 @@ export class MemoryPages {
       out.push({ pageId: `board:${n.topic}`, kind: 'note', path: null, symbol: null, line: null, noteSeq: n.seq, noteAgent: n.agent, snippet: n.snippet, score: Math.round((0.5 + 0.15 * n.matched) * 1000) / 1000 })
     }
     return out
-  }
-
-  /**
-   * Doc-hit annotation (0.19, the shipped form of the doclink round): a doc
-   * hit's reply line names the code files the doc references (capped at 3) —
-   * the implementation pointer rides in the same call. The first form of this
-   * round added the references as ranked hits and the gf19 gate discarded it
-   * (index MRR −0.02, body top-1 −1 via _bodyPick preferred-set bias); the
-   * stem pass also reaches nearly every constructible target, so the channel
-   * form's independent-value window proved empty. Annotation is
-   * ranking-neutral by construction: hits, order and scores are untouched.
-   */
-  _docRefNote(path) {
-    const targets = this.store.doclinksFrom(path)
-    if (!targets.length) return ''
-    return ` → ${targets.slice(0, 3).join(', ')}`
   }
 
   /**
