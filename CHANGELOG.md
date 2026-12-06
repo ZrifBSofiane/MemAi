@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] — 2026-12-06
+
+The note-ranking round (round B of the approved Obsidian-techniques
+sequence): board notes become retrievable. Notes lived in the messages
+table — invisible to the FTS page index — so recorded decisions and
+handoffs cost a miss + inbox hunt; now a matching note ranks in the
+locate step itself.
+
+### Added
+
+- **Board notes rank in `query`.** Lexical matches from the messages
+  table (`store.searchNotes`, LIKE over note/broadcast bodies) enter the
+  hit pool boost-limited (0.5 + 0.15 per matched term — above doc pages,
+  below strong symbol/path matches) and hard-capped at two in sorted
+  position (`_capNotes`, the 0.15 test-flood precedent). Note lines
+  render as `note board:<topic>#<seq>  <agent> snippet` and survive a
+  swept reply (the sweep replaces file descriptors only). `kind` filters
+  exclude notes; the sweep's q-scope never serves board content.
+- A matched note suppresses the zero-hit auto-rg pass — the note *is*
+  the answer surface for decision questions the code cannot answer.
+
+### Changed
+
+- `query()` shrank again via extraction (`_capTests`, `_capNotes`,
+  `_noteHits`): the note gather first pushed the method to 2,284/2,500
+  src tokens (tripwire margin 216); the extraction landed it at 1,898 —
+  complete serves hold with ~600 headroom. Third round running where the
+  graphify protocol caught the hot-symbol growth and the structural
+  repair landed the method *smaller* than the round started.
+- Instruction surfaces updated (query lines in CLI HELP, MCP schema +
+  `mem_query`, card protocol, init block, SKILL.md) — additions only.
+
+### Gates
+
+- 195/195 tests (7 new note-ranking suites), selftest 18/18.
+- Fresh-index A/B and the round's benchmark records:
+  [`bench/EVAL-0.18.0.md`](bench/EVAL-0.18.0.md),
+  [`bench/BENCHMARK-0.18.0-graphify.md`](bench/BENCHMARK-0.18.0-graphify.md)
+  (includes the note-decision flow probe: 3 calls → 1).
+
 ## [0.17.0] — 2026-12-06
 
 The sweep round — porting the one measured Obsidian win into MemAi

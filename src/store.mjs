@@ -425,6 +425,29 @@ export class MemoryStore {
     return out
   }
 
+  /**
+   * Lexical search over board messages (0.18 note ranking). The board lives
+   * in the messages table — not the FTS-indexed pages table — so notes are
+   * invisible to searchPages; this is their retrieval surface. LIKE-based:
+   * boards are thousands of rows at most, and note bodies are short.
+   */
+  searchNotes(q, { limit = 4 } = {}) {
+    const terms = String(q).toLowerCase().split(/[^a-z0-9_$]+/i).filter((t) => t.length >= 2).slice(0, 8)
+    if (!terms.length) return []
+    const clauses = terms.map(() => "LOWER(body) LIKE ? ESCAPE '\\'").join(' OR ')
+    const params = terms.map((t) => `%${escapeLike(t)}%`)
+    const rows = this.all(
+      `SELECT seq, topic, agent, kind, body, ts FROM messages
+       WHERE kind IN ('note', 'broadcast') AND (${clauses})
+       ORDER BY ts DESC LIMIT ?`, ...params, limit * 3)
+    return rows.map((r) => {
+      const lower = String(r.body).toLowerCase()
+      const matched = terms.filter((t) => lower.includes(t)).length
+      const line = String(r.body).split('\n').find((l) => terms.some((t) => l.toLowerCase().includes(t))) ?? String(r.body).split('\n')[0] ?? ''
+      return { seq: r.seq, topic: r.topic, agent: r.agent, kind: r.kind, body: r.body, ts: r.ts, matched, snippet: line.trim().slice(0, 140) }
+    })
+  }
+
   // ------------------------------------------------------------- versions ---
 
   recordVersion({ versionHash, rootHash, parentHash = null, manifest, producer = 'extract' }) {
