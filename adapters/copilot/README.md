@@ -57,12 +57,34 @@ are `.memai/configs/copilot-vscode-mcp.json` and
 
 ## Copilot coding agent (repository MCP)
 
-The coding agent's MCP servers are configured per repository in Copilot's
-agent settings (github.com → repo → **Copilot** → MCP), not in a committed
-file — add the same stdio command there (`npx -y -p memai-cli memai-mcp`).
-Because the coding agent runs on GitHub's runners, the package must be
-published to npm (or served from a registry mirror) for that entry to
-resolve; the CLI-only workflow below avoids the dependency entirely.
+Two paths, both ending at the same stdio command:
+
+- **Documented**: repo **Settings → Copilot → MCP** — add
+  `npx -y -p memai-cli memai-mcp` as a stdio server. It runs on GitHub's
+  runners, so it resolves once `memai-cli` is published to npm.
+- **Committed form (community-documented)**: commit
+  **`.github/copilot-mcp.json`** — the agent reads MCP servers from it with
+  the same `{"servers": {…}}` shape VS Code uses:
+
+```json
+{
+  "servers": {
+    "memai": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "-p", "memai-cli", "memai-mcp"]
+    }
+  }
+}
+```
+
+  Being committed, it is shareable across the repo's contributors and the
+  agent's runners; use repository secrets for any credentials instead of
+  hardcoding them. Naming varies across Copilot versions — verify the path
+  your build expects (the settings-UI path is the documented fallback).
+  Until `memai-cli` is published, the coding agent still gets the paging
+  rules from `AGENTS.md` and can run the CLI if your workflow provisions it
+  on the runner.
 
 ## No hooks — session end is a manual step
 

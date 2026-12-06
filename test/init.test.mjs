@@ -119,6 +119,13 @@ test('init --agent copilot writes .github/copilot-instructions.md and both MCP s
   // …while the Copilot CLI reads mcp-config.json with `mcpServers`.
   const cli = readJson(path.join(root, '.memai', 'configs', 'copilot-cli-mcp-config.json'))
   assert.ok(cli.mcpServers?.memai, 'Copilot CLI shape must use mcpServers.memai')
+
+  // The coding agent's committed form (.github/copilot-mcp.json,
+  // community-documented) uses the post-publish npx command — it must resolve
+  // on GitHub runners without a checkout.
+  const coding = readJson(path.join(root, '.memai', 'configs', 'copilot-coding-agent-mcp.json'))
+  assert.ok(coding.servers?.memai, 'coding-agent shape must use servers.memai')
+  assert.deepEqual(coding.servers.memai.args, ['-y', '-p', 'memai-cli', 'memai-mcp'])
 })
 
 test('a second init run is idempotent and preserves existing config keys', async () => {

@@ -343,9 +343,14 @@ export function configSnippets({ root }) {
     'codex-config.toml': codexToml,
     'claude-settings-hooks.json': JSON.stringify(claudeHooks, null, 2) + '\n',
     // GitHub Copilot: VS Code Copilot Chat reads .vscode/mcp.json with a
-    // `servers` key; the Copilot CLI reads mcp-config.json with `mcpServers`.
+    // `servers` key; the Copilot CLI reads mcp-config.json with `mcpServers`;
+    // the coding agent's committed form is .github/copilot-mcp.json
+    // (community-documented; the documented path is repo Settings → Copilot →
+    // MCP). It runs on GitHub runners, so the command is the post-publish npx
+    // form — runner-resolvable without a checkout.
     'copilot-vscode-mcp.json': JSON.stringify({ servers: { memai: { type: 'stdio', command: entry.command, args: entry.args } } }, null, 2) + '\n',
     'copilot-cli-mcp-config.json': JSON.stringify({ mcpServers: { memai: { command: entry.command, args: entry.args } } }, null, 2) + '\n',
+    'copilot-coding-agent-mcp.json': JSON.stringify({ servers: { memai: { type: 'stdio', command: 'npx', args: ['-y', '-p', 'memai-cli', 'memai-mcp'] } } }, null, 2) + '\n',
   }
 }
 
