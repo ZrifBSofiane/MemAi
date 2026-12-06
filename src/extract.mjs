@@ -643,11 +643,41 @@ export function buildRecordsFromStore(store) {
 }
 
 /**
+ * Doc→code soft links (0.19): scan indexed markdown for references to indexed
+ * code paths and store them as `doclinks` (Obsidian's wiki-link idea, ported
+ * to code). Incremental by mtime: an unchanged doc's links are reused, a
+ * changed doc's set is rebuilt, a deleted doc's rows are pruned. Served only
+ * through evidence gates in `query` — the table alone qualifies nothing.
+ * @returns {number} links stored this pass
+ */
+export function harvestDoclinks(store, { root, files }) {
+  const norm = (p) => String(p).replaceAll('\\', '/').replace(/^\.\//, '').replace(/[:.,;)\]]+$/, '').replace(/:\d+$/, '')
+  const isMd = (p) => /\.md$/i.test(p)
+  const codeSet = new Set(files.filter((f) => !isMd(f.path)).map((f) => f.path))
+  let stored = 0
+  for (const row of files.filter((f) => isMd(f.path))) {
+    if (store.doclinksMtime(row.path) === row.mtime) continue
+    let text = ''
+    try { text = fs.readFileSync(path.join(root, row.path), 'utf8') } catch { store.replaceDoclinks(row.path, row.mtime, []); continue }
+    const targets = new Set()
+    for (const m of text.matchAll(/[\w@][\w@./\\-]*\.(?:mjs|cjs|js|json|yaml|yml|ts)/g)) {
+      const c = norm(m[0])
+      if (codeSet.has(c)) targets.add(c)
+    }
+    store.replaceDoclinks(row.path, row.mtime, [...targets])
+    stored += targets.size
+  }
+  store.pruneDoclinks(files.map((f) => f.path))
+  return stored
+}
+
+/**
  * Shared tail of every indexing path: rebuild project.card/map from the store,
  * hash the Merkle manifest, record the project version and refresh meta.
  */
 function finalizeIndex(store, { root, cardBudget = 700, mapBudget = 3500, t0 = performance.now() }) {
   const files = store.allFiles()
+  try { harvestDoclinks(store, { root, files }) } catch { /* derived table; never break an index run */ }
   const records = buildRecordsFromStore(store)
   const info = readConfigInfo(root, records) // records (not rows) so looksEsm/looksCjs are real
   const card = renderProjectCard({

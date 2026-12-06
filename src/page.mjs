@@ -838,6 +838,9 @@ export class MemoryPages {
     // Zero hits may be staleness (the code was just written): heal the changed
     // files once and retry before falling through to the ripgrep pass.
     if (!hits.length && this._healChangedFiles()) gatherIndex()
+    // Doc-anchored channel (0.19): docs a query surfaces point at the code
+    // they describe — pull those implementations into the pool (0.19).
+    this._docAnchored(hits, terms)
     let rgNote = null
     // A body-only string (error text, literal) is invisible to the signature
     // index. When the index finds nothing, run the existing ripgrep pass

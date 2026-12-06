@@ -146,6 +146,13 @@ CREATE TABLE IF NOT EXISTS misses (
   agent TEXT NOT NULL DEFAULT 'anon',
   ts INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS doclinks (
+  from_path TEXT NOT NULL,
+  to_path TEXT NOT NULL,
+  from_mtime INTEGER NOT NULL,
+  PRIMARY KEY (from_path, to_path)
+);
+CREATE INDEX IF NOT EXISTS idx_doclinks_to ON doclinks(to_path);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(page_id UNINDEXED, kind UNINDEXED, body);
 `
 
@@ -381,6 +388,37 @@ export class MemoryStore {
     return out
   }
   importsForFile(p) { return this.all('SELECT module FROM imports WHERE page_id = ? ORDER BY module', `file:${p}`).map((r) => r.module) }
+
+  // ------------------------------------------------------------- doclinks ---
+
+  /** Doc→code soft edges (0.19): md files referencing indexed code paths. */
+  allDoclinks() { return this.all('SELECT from_path, to_path, from_mtime FROM doclinks ORDER BY from_path, to_path') }
+
+  /** Indexed code files referenced by any doc (one row per target). */
+  doclinkTargets() { return this.all('SELECT DISTINCT to_path FROM doclinks ORDER BY to_path').map((r) => r.to_path) }
+
+  /** Files a given doc references. */
+  doclinksFrom(fromPath) { return this.all('SELECT to_path FROM doclinks WHERE from_path = ?', fromPath).map((r) => r.to_path) }
+
+  /** Harvest freshness marker: the from_mtime the links were computed at. */
+  doclinksMtime(fromPath) {
+    const r = this.one('SELECT MAX(from_mtime) AS m FROM doclinks WHERE from_path = ?', fromPath)
+    return r ? r.m : null
+  }
+
+  /** Replace one doc's link set (harvest is per-file incremental by mtime). */
+  replaceDoclinks(fromPath, fromMtime, targets) {
+    this.run('DELETE FROM doclinks WHERE from_path = ?', fromPath)
+    for (const t of targets) this.run('INSERT OR IGNORE INTO doclinks(from_path, to_path, from_mtime) VALUES (?,?,?)', fromPath, t, fromMtime)
+  }
+
+  /** Drop links whose source doc left the index. */
+  pruneDoclinks(validFromPaths) {
+    const valid = new Set(validFromPaths)
+    for (const r of this.all('SELECT DISTINCT from_path FROM doclinks')) {
+      if (!valid.has(r.from_path)) this.run('DELETE FROM doclinks WHERE from_path = ?', r.from_path)
+    }
+  }
 
   // ------------------------------------------------------------- misses ---
 
