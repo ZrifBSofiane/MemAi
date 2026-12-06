@@ -19,11 +19,11 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { sha1, stemWord } from './store.mjs'
-import { estTokens, clampText } from './tokens.mjs'
+import { estTokens, clampText, charsPerToken } from './tokens.mjs'
 import { EXTRACTOR_VERSION, KEYWORDS, langOf, isTestPath, isDocPath, indexFiles } from './extract.mjs'
 
 export const DEFAULTS = {
-  card: 700, map: 3500, get: 1200, fault: 1200, query: 400, diff: 600, graph: 500, pack: 1500,
+  card: 700, map: 3500, get: 1200, fault: 1200, query: 400, diff: 600, graph: 500, pack: 1500, sweep: 2500,
 }
 // With no explicit budget, a symbol whose whole body fits this cap is served
 // complete in one call instead of truncating at the default and forcing a
@@ -908,9 +908,45 @@ export class MemoryPages {
         if (s) h.stale = s.stale
       }
     }
-    const lines = [`# query "${q}" — ${top.length} hit${top.length === 1 ? '' : 's'} (use fault <symbol> or get <pageId>)`]
-    for (const h of top) {
-      lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}`)
+    // Small-union auto-inline (0.17 sweep — the Obsidian read-all port): when
+    // every hit file fits the sweep budget, serving them whole in this reply
+    // amortizes better than descriptors + a later fault. An explicitly small
+    // budget keeps its cheap-peek contract; large corpora never pass the
+    // byte precheck, so their replies stay byte-identical to paged serving.
+    const swept = budget >= DEFAULTS.query ? this._sweepInline(top) : null
+    // Reply shaping lives in _queryReply (extracted 0.17) so query() keeps a
+    // comfortable FAULT_AUTO_MAX margin — the 0.15 _bodyPick precedent.
+    const r = this._queryReply(q, top, hits, terms, { budget, rgNote, swept })
+    // `--body`: locate *and* materialise the top symbol body in one call,
+    // saving a whole model turn (the dominant cost, not the page tokens).
+    // The pick itself lives in _bodyPick — query() stays small enough that a
+    // default fault serves it complete (FAULT_AUTO_MAX), which the B8 flow
+    // depends on. Skipped when the sweep already served the bodies.
+    let bodySection = null
+    let text = r.text
+    let tokens = r.tokens
+    if (body && !swept) {
+      const picked = this._bodyPick(q, top, { deep })
+      bodySection = picked.bodySection
+      text += picked.appendText
+      tokens += picked.appendTokens
+    }
+    return { ok: true, query: q, hits: top, count: top.length, rgNote, unmatchedTerms: r.unmatchedTerms, swept: swept ? swept.files : undefined, body: body && !swept ? bodySection : undefined, tokens, budget, truncated: r.truncated, text }
+  }
+
+  /**
+   * Build and clamp the query reply text: header, swept bodies or descriptor
+   * lines, miss facts (unmatched terms, closest symbols on a total miss) and
+   * the rg note. Returns { text, tokens, truncated, unmatchedTerms }.
+   */
+  _queryReply(q, top, hits, terms, { budget, rgNote = null, swept = null } = {}) {
+    const lines = [`# query "${q}" — ${top.length} hit${top.length === 1 ? '' : 's'} (${swept ? `swept whole: ${swept.files.length} file(s), ~${swept.tokens} tok` : 'use fault <symbol> or get <pageId>'})`]
+    if (swept) {
+      lines.push(swept.text)
+    } else {
+      for (const h of top) {
+        lines.push(`${h.symbol ? 'sym' : h.kind === 'text' ? 'text' : 'page'} ${h.pageId}${h.line ? `:${h.line}` : ''}  ${h.symbol ? `${h.symbolKind} ${h.symbol}: ` : ''}${(h.snippet || '').slice(0, 80)}${h.stale ? '  [STALE]' : ''}`)
+      }
     }
     // Miss facts: which query terms matched nothing (so the agent can rephrase
     // the right half), and — on a total miss — the nearest indexed names.
@@ -925,25 +961,13 @@ export class MemoryPages {
       lines.push(`# no hits — terms with no match: ${terms.join(', ') || q}`)
       const sugg = suggestSymbols(q, this.store.allSymbolNames())
       if (sugg.length) lines.push(`# closest symbols: ${sugg.map((s) => `${s.name} (${s.path})`).join(', ')}`)
+      lines.push('(no hits — try a broader term or `map`)')
     }
-    if (!top.length) lines.push('(no hits — try a broader term or `map`)')
     if (rgNote) lines.push(`(${rgNote})`)
-    const r = clampText(lines.join('\n'), budget)
-    // `--body`: locate *and* materialise the top symbol body in one call,
-    // saving a whole model turn (the dominant cost, not the page tokens).
-    // The pick itself lives in _bodyPick — query() stays small enough that a
-    // default fault serves it complete (FAULT_AUTO_MAX), which the B8 flow
-    // depends on.
-    let bodySection = null
-    let text = r.text
-    let tokens = r.tokens
-    if (body) {
-      const picked = this._bodyPick(q, top, { deep })
-      bodySection = picked.bodySection
-      text += picked.appendText
-      tokens += picked.appendTokens
-    }
-    return { ok: true, query: q, hits: top, count: top.length, rgNote, unmatchedTerms, body: body ? bodySection : undefined, tokens, budget, truncated: r.truncated, text }
+    // A swept reply is pre-gated by its own sweep cap; clamping it to the
+    // (default 400) query budget would truncate the bodies it just served.
+    const r = clampText(lines.join('\n'), swept ? Math.max(budget, swept.tokens) : budget)
+    return { text: r.text, tokens: r.tokens, truncated: r.truncated, unmatchedTerms }
   }
 
   /**
@@ -1376,6 +1400,124 @@ export class MemoryPages {
     else lines.push('# (no versions recorded yet)')
     const r = clampText(lines.join('\n'), budget)
     return { ok: true, topic, version: latest?.version_hash ?? null, notes: messages.length, tokens: r.tokens, budget, truncated: r.truncated, text: r.text }
+  }
+
+  // ----------------------------------------------------------------- sweep ---
+
+  /**
+   * Whole-file serving under a budget (0.17 — the Obsidian read-all port,
+   * bench/OBSIDIAN.md): when the whole candidate set fits the budget, one
+   * reply amortizes better than paging per question. Files are served whole,
+   * read from disk at call time — fresh by construction, like fault's
+   * self-heal but without the index in the path. A file that does not fit the
+   * remaining budget is excluded by name, never silently clamped.
+   * scope: 'all' (every indexed file) | 'files' (the listed paths) |
+   * 'q' (distinct file paths among the query's top hits).
+   */
+  sweep({ scope = 'all', files = [], q = null, budget = DEFAULTS.sweep } = {}) {
+    budget = Math.max(200, Math.floor(Number(budget) || DEFAULTS.sweep))
+    let paths
+    if (scope === 'files') {
+      paths = (Array.isArray(files) ? files : String(files).split(',')).map((p) => normPath(String(p))).filter(Boolean)
+      if (!paths.length) return { ok: false, error: 'usage: sweep --files a,b  |  sweep --q terms  |  sweep (whole store)', tokens: 0 }
+    } else if (scope === 'q') {
+      if (!q) return { ok: false, error: 'sweep scope q needs q <terms>', tokens: 0 }
+      paths = [...new Set(this.query(q, {}).hits.map((h) => h.path).filter(Boolean))]
+      if (!paths.length) return { ok: false, error: `no hits to sweep for: ${q}`, tokens: 0 }
+    } else {
+      paths = this.store.allFiles().map((r) => r.path)
+      if (!paths.length) return { ok: false, error: 'no files indexed — run index first', tokens: 0 }
+      // Scope 'all' is the small-corpus read-all op: when the whole store
+      // does not fit, fall back to the inventory instead of serving an
+      // arbitrary path-order prefix (the O(vault)→O(query) guard).
+      const total = this._corpusTokens()
+      if (total > budget) {
+        const inv = [
+          `# sweep all — store total ~${total} tok exceeds budget ${budget}; a path-order prefix would be noise`,
+          ...paths.map((p) => `  ${p} ~${this._pathTokens(p)} tok`),
+          '(sweep --files a,b for a subset, sweep <terms> for a query union, or raise --budget)',
+        ]
+        const r = clampText(inv.join('\n'), budget)
+        return { ok: true, scope: 'all', files: [], excluded: paths.length, fit: false, tokens: r.tokens, budget, truncated: r.truncated, text: r.text }
+      }
+    }
+    const served = this._sweepServe(paths, budget)
+    if (!served.files.length) {
+      // Inventory fallback: nothing fits — name every piece with its size so
+      // the caller can raise the budget or narrow the scope. No descriptors
+      // masquerading as content.
+      const inv = [
+        `# sweep ${scope}${q ? ` "${q}"` : ''} — nothing fits budget ${budget} (store total ~${this._corpusTokens()} tok)`,
+        ...paths.map((p) => `  ${p} ~${served.sizes.get(p) ?? this._pathTokens(p)} tok`),
+        '(raise --budget, or sweep --files a,b for a subset)',
+      ]
+      const r = clampText(inv.join('\n'), budget)
+      return { ok: true, scope, files: [], excluded: paths.length, fit: false, tokens: r.tokens, budget, truncated: r.truncated, text: r.text }
+    }
+    const header = `# sweep ${scope}${q ? ` "${q}"` : ''} — ${served.files.length}/${paths.length} file(s) served whole (~${served.tokens} tok of ${budget})`
+    const text = header + '\n' + served.text
+    return { ok: true, scope, q: q ?? undefined, files: served.files, excluded: served.excluded, fit: served.files.length === paths.length, tokens: estTokens(text), budget, truncated: false, text }
+  }
+
+  /**
+   * Query-side sweep trigger (0.17): null unless at least two distinct hit
+   * files all fit the sweep budget — the reply then serves them whole
+   * instead of descriptors + a later fault. A single-file answer is what
+   * fault already serves well, and large corpora never pass the byte
+   * precheck, so their replies stay byte-identical to paged serving.
+   */
+  _sweepInline(top) {
+    const paths = [...new Set(top.map((h) => h.path).filter(Boolean))]
+    if (top.length < 2 || paths.length < 2) return null
+    let total = 0
+    for (const p of paths) {
+      let st
+      try { st = fs.statSync(path.join(this.root, p)) } catch { return null }
+      total += Math.ceil(st.size / charsPerToken())
+    }
+    if (total > DEFAULTS.sweep) return null
+    const served = this._sweepServe(paths, DEFAULTS.sweep)
+    return served.files.length === paths.length ? served : null
+  }
+
+  /**
+   * Serve whole file bodies from disk in the given order while the budget
+   * holds: a file that does not fit the remaining budget is excluded by name,
+   * and smaller later files can still fit. Returns { text, tokens, files,
+   * excluded, sizes } — `files` empty when nothing was served.
+   */
+  _sweepServe(paths, budget) {
+    const chunks = []
+    const files = []
+    const excluded = []
+    const sizes = new Map()
+    let used = 0
+    for (const p of paths) {
+      let st
+      try { st = fs.statSync(path.join(this.root, p)) } catch { excluded.push({ path: p, reason: 'missing on disk' }); continue }
+      const t = Math.ceil(st.size / charsPerToken())
+      sizes.set(p, t)
+      // ~14 tokens of per-file header; refuse to serve a clamped body.
+      if (used + t + 14 > budget) { excluded.push({ path: p, reason: 'exceeds remaining budget', tokens: t }); continue }
+      let body
+      try { body = fs.readFileSync(path.join(this.root, p), 'utf8') } catch { excluded.push({ path: p, reason: 'unreadable' }); continue }
+      chunks.push(`# file ${p} ${langOf(p)} ${body.split('\n').length}L ~${t} tok (swept whole)\n${body}`)
+      files.push(p)
+      used += t + 14
+    }
+    const text = chunks.join('\n') + (excluded.length
+      ? `\n# not served (budget ${budget}): ${excluded.slice(0, 8).map((e) => `${e.path} ~${e.tokens ?? '?'} tok ${e.reason}`).join(', ')}${excluded.length > 8 ? ` … (+${excluded.length - 8} more)` : ''}`
+      : '')
+    return { text, tokens: estTokens(text), files, excluded, sizes }
+  }
+
+  /** Stat-based token estimate for one path ('?' when the file is gone). */
+  _pathTokens(p) {
+    try { return Math.ceil(fs.statSync(path.join(this.root, p)).size / charsPerToken()) } catch { return '?' }
+  }
+
+  _corpusTokens() {
+    return Math.ceil(this.store.allFiles().reduce((a, r) => a + (r.bytes ?? 0), 0) / charsPerToken())
   }
 
   // ----------------------------------------------------------------- board ---

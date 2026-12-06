@@ -23,6 +23,11 @@ the alternative is reading whole files into context.
 - You need one function, method or line range: `fault` returns just that slice — a whole symbol
   up to 2,500 tokens comes back `(complete)` without a budget; smaller slices are labelled
   `(rest of …)` or `(truncated: N more lines)`.
+- The corpus is small (a module, a few dozen files, ~2,500 tokens of code): `sweep` serves whole
+  file bodies in one call — `{"op":"sweep"}` for the store, `{"op":"sweep","q":"terms"}` for a
+  query's hit files, `{"op":"sweep","files":"a,b"}` for listed paths. Bodies are read from disk at
+  call time, so the reply is as fresh as the working tree. On a larger store the reply is a size
+  inventory instead of content, and paging stays the right tool.
 - You need a body plus its callers/callees in one call: `{"op":"query","q":"...","body":true,
   "deep":true}` (CLI `memai query "..." --body --deep`) locates the symbol and returns the body
   with one-hop context.
@@ -76,7 +81,8 @@ the alternative is reading whole files into context.
    - `{"op":"fault","target":"verifyToken"}` — one symbol body (a whole symbol up to 2,500 tokens is served complete; pass a smaller budget only for a deliberate peek).
    - `{"op":"fault","target":"src/auth.js:120"}` — the symbol containing that line, or a window outside symbols.
    - `{"op":"get","pageId":"file:src/auth.js"}` — signatures for a whole file.
-   CLI equivalents: `memai fault verifyToken`, `memai get file:src/auth.js`.
+   - Several whole files at once: `{"op":"sweep","files":"src/auth.js,src/tokens.js"}`, `{"op":"sweep","q":"verify token"}` (the query's hit files), or `{"op":"sweep"}` (a small store). Over budget, files are excluded by name — raise the budget or narrow the scope; nothing is served clamped.
+   CLI equivalents: `memai fault verifyToken`, `memai get file:src/auth.js`, `memai sweep --files src/auth.js,src/tokens.js`.
    A slice marked `(complete)` is the whole symbol; answer from it and do not read the file.
 4. **Resume.** With a version hash from the last session: `{"op":"diff","since":"<version>"}`
    (CLI `memai diff --since <version>`). Add `"faults":"sym1,sym2"` (CLI `--faults`) to append
@@ -92,7 +98,7 @@ not, use the tool. Do not mix two stores.
 ## Budget discipline
 
 - Every reply starts with a token count and is clamped to a budget.
-- Defaults are tuned: card 700, map 3500, get 1200, fault 1200 (auto-completes whole symbols up to 2,500), query 400, diff 600, inbox 900, graph 500, affected 500, pack 1500. Fault replies label `(complete)` or `(truncated: N more lines)`.
+- Defaults are tuned: card 700, map 3500, get 1200, fault 1200 (auto-completes whole symbols up to 2,500), query 400 (auto-inlines a swept reply when every hit file fits the 2,500 sweep budget), sweep 2500, diff 600, inbox 900, graph 500, affected 500, pack 1500. Fault replies label `(complete)` or `(truncated: N more lines)`.
 - Lower a budget (`"budget": 300`, `--budget 300`) for a cheap peek; raise it only when the
   previous page was truncated and the rest is genuinely needed.
 - Prefer one larger `fault` over many tiny `query` calls. Stop when the question is answered.

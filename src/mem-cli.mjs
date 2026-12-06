@@ -41,6 +41,9 @@ const HELP = `MemAi CLI  (tokens are the currency; every response has a token co
   fault <sym | path#sym | path:line | path> [--budget 600] [--deep]   one slice;
                                  --deep appends callees + best-effort callers
                                  comma-separate to batch: fault a,b,c
+  sweep [--files a,b] [--q terms] [--budget 2500]   serve whole file bodies in
+                                 one call when they fit the budget (fresh from
+                                 disk; exclusions named; small corpora only)
   miss "<query>" [--found-by T] [--path P] [--agent A]   log a retrieval miss (recall data)
   miss --stats                    miss counts, top missed queries, per-tool breakdown
   note <topic> <body> [--agent A]        append to shared board (deduped)
@@ -190,6 +193,13 @@ export async function run(argv, { env = null } = {}) {
         // (whole symbol up to the 2,500 cap) can apply.
         const budget = flags.budget === undefined || flags.budget === true ? undefined : Number(flags.budget)
         return { ok: true, cmd, ...pages.fault(target, { budget, deep: !!flags.deep }) }
+      }
+      case 'sweep': {
+        const budget = num(flags.budget, DEFAULTS.sweep)
+        const q = (flags.q && flags.q !== true ? String(flags.q) : null) ?? (positional.slice(1).join(' ') || null)
+        if (flags.files) return { ok: true, cmd, ...pages.sweep({ scope: 'files', files: String(flags.files), budget }) }
+        if (q) return { ok: true, cmd, ...pages.sweep({ scope: 'q', q, budget }) }
+        return { ok: true, cmd, ...pages.sweep({ scope: 'all', budget }) }
       }
       case 'miss': {
         if (flags.stats) return { ok: true, cmd, ...pages.missStats({ budget: num(flags.budget, 400) }) }
