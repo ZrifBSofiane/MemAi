@@ -281,6 +281,54 @@ test('test-path hits cap at two in the ranked top so tests cannot flood the slot
   } finally { store.close() }
 })
 
+test('graph-intent v2: evidence gate and evidence ranking on import neighbours', async () => {
+  // The 0.15 channel (discarded) injected neighbours by edge existence at
+  // flat score. v2: a neighbour must carry its own query evidence (hosted
+  // symbol stem-matching a term, or a non-generic path segment), and its
+  // score rises with the number of distinct matched terms — so the
+  // evidence-bearing implementation outranks an equally-connected utility.
+  const dir = tempDir()
+  cleanup.push(dir)
+  const root = path.join(dir, 'project')
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'test'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'intent-v2-fixture', version: '1.0.0' }, null, 2))
+  fs.writeFileSync(path.join(root, 'src', 'depgraph.js'), 'export function importerBlastRadius(nodes) { return nodes }\nexport function transitiveChains(id) { return [id] }\n')
+  fs.writeFileSync(path.join(root, 'src', 'connected.js'), 'export function fillerAlpha() { return 1 }\nexport function fillerBeta() { return 2 }\n')
+  fs.writeFileSync(path.join(root, 'src', 'unrelated.js'), 'export function unrelatedThing() { return 1 }\n')
+  fs.writeFileSync(
+    path.join(root, 'test', 'deps.test.js'),
+    'import { affectedFiles } from "../src/depgraph.js"\nimport { fillerAlpha } from "../src/connected.js"\nexport function testBlastRadiusTransitive() { return affectedFiles("a") + fillerAlpha() }\n'
+  )
+  const store = new MemoryStore({ dbPath: path.join(root, '.memai', 'mem.db'), root })
+  store.setMeta('root', root)
+  const pages = new MemoryPages({ store, root })
+  try {
+    await pages.index({ maxFiles: 500 })
+    const r = pages.query('transitive importers blast radius', { k: 5 })
+    const paths = r.hits.slice(0, 5).map((h) => h.path)
+    assert.ok(paths.includes('src/depgraph.js'), `the evidence-bearing neighbour must surface: ${paths.join(', ')}`)
+    assert.ok(!paths.includes('src/connected.js'), `an edge-connected file without query evidence stays out: ${paths.join(', ')}`)
+    assert.ok(!paths.includes('src/unrelated.js'), 'unconnected files stay out')
+
+    // Discrimination: two edge-connected neighbours, both gated in by path
+    // evidence, must rank by their matched-term count.
+    fs.writeFileSync(path.join(root, 'src', 'strong.js'), 'export function shortestImportChain(nodes) { return nodes }\n')
+    fs.writeFileSync(path.join(root, 'src', 'weak.js'), 'export function pathHelper() { return 1 }\n')
+    fs.writeFileSync(
+      path.join(root, 'test', 'probe.test.js'),
+      'import { shortestImportChain } from "../src/strong.js"\nimport { pathHelper } from "../src/weak.js"\nexport function probeImportPath() { return shortestImportChain([pathHelper()]) }\n'
+    )
+    await pages.index({ maxFiles: 500 })
+    const r2 = pages.query('shortest import path between files', { k: 8 })
+    const paths2 = r2.hits.map((h) => h.path)
+    const strong = paths2.indexOf('src/strong.js')
+    const weak = paths2.indexOf('src/weak.js')
+    assert.ok(strong >= 0, `evidence-rich neighbour must surface: ${paths2.join(', ')}`)
+    assert.ok(weak === -1 || strong < weak, `strong evidence must outrank weak: strong@${strong} weak@${weak} in ${paths2.join(', ')}`)
+  } finally { store.close() }
+})
+
 test('rg cap is rarity-first: rare and multi-term lines beat generic floods', async () => {
   const { store, pages } = await floodProject()
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

@@ -518,7 +518,7 @@ const STEM_SUFFIXES = ['izations', 'ization', 'ations', 'ation', 'ions', 'ings',
 /** Strip one morphological suffix for the symbolSearch stem pass
  *  (`calibrate` ~ `calibration`, `detection` ~ `detect`). Longest suffix
  *  wins; never strip into a stem shorter than 5 chars. */
-function stemWord(w) {
+export function stemWord(w) {
   const s = String(w).toLowerCase()
   for (const suf of STEM_SUFFIXES) {
     if (s.length - suf.length >= 5 && s.endsWith(suf)) return s.slice(0, s.length - suf.length)

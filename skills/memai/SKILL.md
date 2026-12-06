@@ -4,7 +4,7 @@ description: Use MemAi's paged memory in a repository with a .memai store instea
 license: MIT
 compatibility: Requires a project with a MemAi store (`memai init`, Node >= 22.13) and either the `mem` MCP tool or the `memai` CLI on PATH. Local-only; no network. Works in Agent Skills clients including Claude Code, OpenCode, Codex, ZCode, DSH and generic SKILL.md hosts.
 metadata:
-  version: "0.15.0"
+  version: "0.16.0"
   docs: https://github.com/ZrifBSofiane/MemAi
   pager: .memai/mem.db
 ---
@@ -65,7 +65,8 @@ the alternative is reading whole files into context.
 2. **Locate.** `{"op":"query","q":"verify token"}` (CLI: `memai query "verify token"`) returns
    ranked pages and symbols with snippets. Do not read content with `query`; it is a finder.
    Matching is stem-tolerant (`calibrate` reaches `calibration`-named identifiers), and
-   test-file hits cannot flood the top slots over implementation files.
+   test-file hits cannot flood the top slots over implementation files. Import-graph questions
+   ("who imports X", "blast radius") also surface the implementation from one import edge away.
    Add `"body": true` (CLI `--body`) to get the top symbol's body in the same call — one model
    turn instead of query + fault; the reply names next-best candidates, so correcting a wrong
    pick costs one fault, not another query. Add `"deep": true` (CLI `--deep`) to include one-hop
