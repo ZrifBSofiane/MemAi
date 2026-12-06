@@ -1,5 +1,10 @@
 # MemAi — Codex adapter
 
+> **Install today:** `memai-cli` is not on npm yet — the `npx -y -p memai-cli …` commands
+> below go live at the first publish. Until then, install from the repo
+> (`npm i -g github:ZrifBSofiane/MemAi`, or clone and run `node bin/memai.mjs …`)
+> and substitute `memai` for the npx prefix.
+
 Codex has no hook mechanism for injecting session context, so this adapter is two static pieces:
 an MCP server entry and an `AGENTS.md` instruction block.
 

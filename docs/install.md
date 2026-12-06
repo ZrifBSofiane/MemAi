@@ -19,18 +19,41 @@ the CLI the store is always the same: `.memai/mem.db` inside the project, resolv
 - A repository to index. `git` is recommended (file discovery uses
   `git ls-files` when available) but not required.
 
+## Install today
+
+**`memai-cli` is not published on npm yet** (the name is reserved for the
+first publish — `npx`/`npm i -g memai-cli` commands 404 until then). Install
+from this repo; both forms work today:
+
+```bash
+# global bin, straight from GitHub (no build step, no runtime dependencies)
+npm i -g github:ZrifBSofiane/MemAi
+memai init --agent all
+```
+
+```bash
+# or run from a clone without installing anything
+node bin/memai.mjs init --agent all     # every `memai …` example below works as `node bin/memai.mjs …`
+```
+
+The `npx -y memai-cli …` / `npm i -g memai-cli` forms in the per-agent
+sections below (and in `adapters/*/config.json`) are the intended published
+form — they go live unchanged at the first publish. On a machine with the
+GitHub install, the same snippets work with `memai` (or `node
+<checkout>/bin/memai.mjs`) in place of the npx prefix.
+
+Default posture since 0.14: the **CLI is the primary surface** and needs
+zero configuration; MCP registration is per-host and optional; global hooks
+are silent no-ops until a project has a `.memai/` store (created by `init`).
+
 ## One-command setup
 
 ```bash
-npx -y memai-cli init --agent all
+memai init --agent all     # or: node bin/memai.mjs init --agent all
 ```
 
-or, installed:
-
-```bash
-npm i -g memai-cli
-memai init --agent all
-```
+(The post-publish forms — `npx -y memai-cli init --agent all`, or
+`npm i -g memai-cli` then `memai init --agent all` — will work unchanged.)
 
 `npx -y memai-cli <command>` works because the package installs a `memai-cli`
 alias for the same entry point as `memai`; the canonical binaries are `memai`
@@ -46,10 +69,10 @@ same server).
 | `CLAUDE.md` | an instruction block between `<!-- memai:start -->` / `<!-- memai:end -->` (Claude Code) |
 | `AGENTS.md` | the same block for every `AGENTS.md`-reading agent (Codex, OpenCode, ZCode, generic) |
 | `.memai/configs/claude-mcp.json` | project `.mcp.json` entry (`mcpServers.memai`, `type: stdio`) |
-| `.memai/configs/claude-settings-hooks.json` | `SessionStart` + `SubagentStart` hooks that inject the card |
+| `.memai/configs/claude-settings-hooks.json` | `SessionStart` + `SubagentStart` (card injection) + `Stop` (checkpoint + auto handoff) hooks |
 | `.memai/configs/codex-config.toml` | `[mcp_servers.memai]` block for `~/.codex/config.toml` |
 | `.memai/configs/opencode.json` | OpenCode v2 `mcp.servers.memai` entry |
-| `.memai/configs/zcode-config.json` | ZCode `mcp.servers` entry + process hook |
+| `.memai/configs/zcode-config.json` | ZCode `mcp.servers` entry + `SessionStart`/`PostToolUse`/`Stop` process hooks |
 | `.memai/configs/generic-mcp.json` | generic `mcpServers` object |
 | `.agents/skills/memai/SKILL.md` | the Agent Skills package — portable root (Codex, OpenCode, ZCode, DSH, Cursor, Gemini, generic) |
 | `.claude/skills/memai/SKILL.md` | the same skill for Claude Code (its only project skill root; also read by OpenCode/Cursor) |
@@ -206,10 +229,27 @@ into `.claude/settings.json` (project) or `~/.claude/settings.json` (user):
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx -y -p memai-cli memai hook stop",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }
 ```
+
+The `Stop` hook is the session-end economy: it records the resume checkpoint
+and writes `.memai/handoff.md` (card + notes + resume version) with **zero
+model calls** — the next session resumes with `memai diff --last`. The same
+file ships with the Stop entry in
+[`../adapters/claude-code/settings-hooks.json`](../adapters/claude-code/settings-hooks.json).
 
 `memai hook card` prints exactly one JSON object with
 `hookSpecificOutput.hookEventName` set to the event and the project card as
@@ -310,13 +350,15 @@ once the project/session reloads. Docs: https://opencode.ai/docs/skills/
 
 ## ZCode
 
-ZCode is Z.ai's coding-agent harness. Its MCP configuration and hook system are
-documented in its CLI source/README but were **not verified on this machine**
-(`zcode` is not installed), so treat the exact keys as *documented only* and keep
-the generic fallback handy.
+ZCode is Z.ai's coding-agent harness. Its MCP configuration and hook system
+are **verified live on this machine** (ZCode desktop, 2026-12): MCP servers
+come from `~/.zcode/cli/config.json`, hooks are `type: "process"` with a
+separate `args` array (argv execution, not Claude Code's shell-string
+`"command"`), the client caches MCP/hooks until restart, and `/mcp list`
+inside the client is the authoritative connected view.
 
-**MCP.** ZCode reads servers from `~/.zcode/cli/config.json` under `mcp.servers`
-(MCP is enabled by default; `features.mcp` toggles it):
+**MCP (optional, per host).** ZCode reads servers from `~/.zcode/cli/config.json`
+under `mcp.servers` (MCP is enabled by default; `features.mcp` toggles it):
 
 ```json
 {
@@ -333,10 +375,11 @@ the generic fallback handy.
 }
 ```
 
-**Hook (optional).** ZCode hooks are off by default; enable them and register
-`SessionStart` in the same file. Note the handler type is `"process"` with a
-separate `args` array (argv execution), not Claude Code's shell-string
-`"command"`:
+**Hooks (recommended — this is how MemAi runs with zero schema cost).**
+Enable hooks and register three events in the same file. `SessionStart`
+injects the card, `PostToolUse` distils edited files, and `Stop` records the
+checkpoint + writes `.memai/handoff.md` at session end (zero model calls).
+All three are silent no-ops until the project has a `.memai/` store:
 
 ```json
 {
@@ -347,7 +390,23 @@ separate `args` array (argv execution), not Claude Code's shell-string
         {
           "matcher": "startup|resume",
           "hooks": [
-            { "type": "process", "command": "npx", "args": ["-y", "-p", "memai-cli", "memai", "hook", "card"], "timeoutMs": 20000 }
+            { "type": "process", "command": "npx", "args": ["-y", "-p", "memai-cli", "memai", "hook", "card"], "timeoutMs": 20000 },
+            { "type": "process", "command": "npx", "args": ["-y", "-p", "memai-cli", "memai", "watch", "--ensure"], "timeoutMs": 10000 }
+          ]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "Edit|Write|MultiEdit",
+          "hooks": [
+            { "type": "process", "command": "npx", "args": ["-y", "-p", "memai-cli", "memai", "hook", "index"], "timeoutMs": 15000 }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            { "type": "process", "command": "npx", "args": ["-y", "-p", "memai-cli", "memai", "hook", "stop"], "timeoutMs": 10000 }
           ]
         }
       ]
@@ -356,10 +415,13 @@ separate `args` array (argv execution), not Claude Code's shell-string
 }
 ```
 
-ZCode process hooks receive JSON on stdin and may print one JSON object on
-stdout; `memai hook card` emits exactly the documented
-`hookSpecificOutput`/`additionalContext` shape, and prints nothing before the
-store exists (a no-op, exit 0).
+`memai hook card` emits exactly the documented
+`hookSpecificOutput`/`additionalContext` shape; `memai hook stop` prints
+nothing and never fails a session. The full mergeable snippet (MCP + all
+hook events) is `.memai/configs/zcode-config.json`, also at
+[`../adapters/zcode/config.json`](../adapters/zcode/config.json) — merge keys,
+do not replace the file. ZCode caches MCP/hooks until restart: config edits
+while it runs need a restart to take effect.
 
 **Instructions.** `init` writes the guarded block into `AGENTS.md` (ZCode reads
 `AGENTS.md`, capped at 100 KiB) and `.memai/configs/zcode-config.json` holds the
@@ -471,6 +533,7 @@ Rules of thumb (measured, see [`../bench/RESULTS.md`](../bench/RESULTS.md)):
 | Client starts the server in the wrong directory | add `"--root", "/abs/project/path"` to the server args or set `MEMAI_ROOT` |
 | Tool results look stale | `memai index`; line numbers/symbols come from the index, `fault <path>:<line>` reads the file directly |
 | Card never injected in Claude Code | the hook must be in `.claude/settings.json` (project) or user settings; test `memai hook card` by hand — once the store is indexed it must print one JSON object, before that it prints nothing (a safe no-op) |
+| No `.memai/handoff.md` at session end | the `Stop` hook is missing from the host config (see the Claude Code / ZCode hook examples above); test `memai hook stop` by hand — it writes the file silently and exits 0. Hard-killing the agent (crash, force-restart) skips Stop events by design |
 | Agent ignores the memory block | it is advisory text; make sure `CLAUDE.md`/`AGENTS.md` is actually read by that agent, or use the MCP tool descriptions |
 | Skill does not appear in the agent | run `memai skill list`; if the target is `missing`, `memai skill install --agent <name>`; if `differs`, re-run with `--force`. Confirm the agent scans that root (Claude Code: `.claude/skills` only; others: `.agents/skills`), then restart/reload the agent |
 | `memai skill install` exits 1 with `conflict` | a `memai` skill directory with different content exists; review it, then re-run with `--force` to replace it |

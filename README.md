@@ -33,6 +33,7 @@ prompt tokens **7.8×** and cost **−56%** on that task.
 | **One small card** | `memai card` → stack, entrypoints, build/test commands, layout, conventions, paging rules. ~200–280 tokens, byte-stable, content-addressed, with the current version for resume. |
 | **One manifest** | `memai map` → one line per file with LOC + top symbols, budget-capped. The agent knows what exists without reading it. |
 | **Demand paging** | `memai query` returns ranked `path:line` snippets; `memai fault` materialises one symbol body — a whole symbol up to 2,500 tokens comes back `(complete)` without a budget (smaller slices labelled `(rest of …)`/`(truncated)`); `query --body --deep` returns the located body plus callers/callees in one call. Every response is token-counted and clamped to a hard budget. |
+| **Retrieval hardening** | stem-tolerant matching (`calibrate` reaches `calibration`-named identifiers); test-file hits capped so implementations surface; import-graph questions pull the implementation from one import edge away; `query --body` names next-best candidates so a wrong pick costs one fault, not another query. |
 | **Merkle deltas** | `memai diff --since <hash>` returns added/changed/removed files plus symbol churn in ~100 tokens; `diff --faults <sym>` appends the named slices. A new session or a fresh subagent resumes from a version stamp. |
 | **A shared board** | `note`/`post`/`inbox`/`merge` — append-only typed messages carrying page ids, never file bodies. Agents share state without model-written summaries or steering messages. |
 | **One integration surface** | A stdio [MCP](https://modelcontextprotocol.io) server (`memai-mcp`) plus a CLI (`memai`). `memai init` writes the per-agent instruction blocks and config snippets. |
@@ -171,6 +172,14 @@ npx -y memai-cli status           # now reports "freshness: fresh (75 files)"
   falls back to one full pass on >50-path bursts, holds a circuit breaker
   against pathological writers, and never watches `.memai/` itself.
 
+## Session end without a model call
+
+A `Stop` hook (written by `init` into ZCode/Claude Code configs) records the
+resume checkpoint **and** assembles the handoff pack to
+`.memai/handoff.md` — card, board notes, resume version — with zero model
+calls at session end. The next session resumes with `memai diff --last`;
+manual fallbacks: `memai checkpoint`, `memai pack handoff`.
+
 ## Navigate, resume, evaluate
 
 ```bash
@@ -249,8 +258,9 @@ npx -y memai-cli diff --since <version> --faults verifyToken  # delta + the chan
 Or install once — there is nothing to compile and no runtime dependency:
 
 ```bash
-npm i -g memai-cli
+npm i -g github:ZrifBSofiane/MemAi   # today: install straight from this repo
 memai init --agent all
+# after the first npm publish, `npm i -g memai-cli` works unchanged
 ```
 
 `init` writes an idempotent instruction block between
