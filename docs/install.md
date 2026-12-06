@@ -73,6 +73,8 @@ same server).
 | `.memai/configs/codex-config.toml` | `[mcp_servers.memai]` block for `~/.codex/config.toml` |
 | `.memai/configs/opencode.json` | OpenCode v2 `mcp.servers.memai` entry |
 | `.memai/configs/zcode-config.json` | ZCode `mcp.servers` entry + `SessionStart`/`PostToolUse`/`Stop` process hooks |
+| `.memai/configs/copilot-vscode-mcp.json` | VS Code Copilot Chat `mcp.json` shape (`servers.memai`) |
+| `.memai/configs/copilot-cli-mcp-config.json` | Copilot CLI `mcp-config.json` shape (`mcpServers.memai`) |
 | `.memai/configs/generic-mcp.json` | generic `mcpServers` object |
 | `.agents/skills/memai/SKILL.md` | the Agent Skills package — portable root (Codex, OpenCode, ZCode, DSH, Cursor, Gemini, generic) |
 | `.claude/skills/memai/SKILL.md` | the same skill for Claude Code (its only project skill root; also read by OpenCode/Cursor) |
@@ -422,6 +424,69 @@ hook events) is `.memai/configs/zcode-config.json`, also at
 [`../adapters/zcode/config.json`](../adapters/zcode/config.json) — merge keys,
 do not replace the file. ZCode caches MCP/hooks until restart: config edits
 while it runs need a restart to take effect.
+
+## GitHub Copilot
+
+Copilot reaches MemAi through instruction files and MCP — there is **no hook
+mechanism**, so the card arrives via the instructions and the session-end
+economy (checkpoint + handoff) stays a manual step on this host.
+
+**Instructions.** `memai init --agent copilot` writes the guarded paging
+block to **`.github/copilot-instructions.md`** (Copilot Chat, repo scope).
+The **Copilot coding agent** reads **`AGENTS.md`** at the repo root
+(supported since August 2025) — `memai init --agent all` maintains that
+block too, so both surfaces are covered by one run.
+
+**MCP — VS Code / Copilot Chat.** `.vscode/mcp.json` with a `servers` key
+(note: different top-level key than the generic `mcpServers` shape):
+
+```json
+{
+  "servers": {
+    "memai": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "-p", "memai-cli", "memai-mcp"]
+    }
+  }
+}
+```
+
+**MCP — Copilot CLI.** `mcp-config.json` with an `mcpServers` key:
+
+```json
+{
+  "mcpServers": {
+    "memai": {
+      "command": "npx",
+      "args": ["-y", "-p", "memai-cli", "memai-mcp"]
+    }
+  }
+}
+```
+
+The generated per-checkout forms (absolute `node`/`bin` paths, offline-safe)
+are `.memai/configs/copilot-vscode-mcp.json` and
+`.memai/configs/copilot-cli-mcp-config.json`.
+
+**MCP — Copilot coding agent.** The coding agent's MCP servers are
+configured per repository in Copilot's agent settings (github.com → repo →
+**Copilot** → MCP), not in a committed file. It runs on GitHub's runners, so
+the stdio command resolves only after `memai-cli` is published to npm (or
+via a registry mirror you control). Until then, the coding agent still gets
+the paging rules from `AGENTS.md` and can run the CLI if your workflow
+provisions it on the runner.
+
+**Session end (manual on this host).** When the agent finishes:
+`memai checkpoint` then `memai pack handoff` — the next session resumes with
+`memai diff --last`. The instruction block says exactly this, so the model
+runs it unprompted.
+
+**Verify.** VS Code: the MemAi tools appear in Copilot Chat's tool list
+(`#memai` / tool picker). Copilot CLI: `memai` in its MCP tool list. Coding
+agent: session logs show `memai query`/`memai fault` calls per `AGENTS.md`.
+
+Details and sources: [`../adapters/copilot/`](../adapters/copilot/).
 
 **Instructions.** `init` writes the guarded block into `AGENTS.md` (ZCode reads
 `AGENTS.md`, capped at 100 KiB) and `.memai/configs/zcode-config.json` holds the

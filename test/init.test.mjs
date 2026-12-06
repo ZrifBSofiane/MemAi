@@ -68,6 +68,7 @@ test('memai init creates .memai/, indexes locally, and writes instruction + conf
   const snippets = [
     'claude-mcp.json', 'generic-mcp.json', 'opencode.json', 'zcode-config.json',
     'codex-config.toml', 'claude-settings-hooks.json',
+    'copilot-vscode-mcp.json', 'copilot-cli-mcp-config.json',
   ]
   for (const name of snippets) assert.ok(exists(path.join(root, '.memai', 'configs', name)), `config snippet ${name} missing`)
 
@@ -92,6 +93,32 @@ test('memai init creates .memai/, indexes locally, and writes instruction + conf
   const zcodeHook = zcode.hooks.events.SessionStart[0].hooks[0]
   assert.equal(zcodeHook.type, 'process')
   assert.deepEqual(zcodeHook.args.slice(-2), ['hook', 'card'])
+})
+
+test('init --agent copilot writes .github/copilot-instructions.md and both MCP snippet shapes', async () => {
+  const dir = tempDir()
+  cleanup.push(dir)
+  const root = diffRoot(dir)
+  makeCorpus(root)
+
+  const res = await runNode([SELF.bin, 'init', '--root', root, '--agent', 'copilot'], { cwd: root })
+  assert.equal(res.code, 0, `init failed: ${res.stdout}\n${res.stderr}`)
+
+  const file = path.join(root, '.github', 'copilot-instructions.md')
+  assert.ok(exists(file), '.github/copilot-instructions.md missing')
+  const text = read(file)
+  assert.equal(count(text, '<!-- memai:start -->'), 1, 'exactly one start marker')
+  assert.match(text, /paged project memory/i)
+  assert.match(text, /memai` CLI/, 'the block leads with the CLI')
+  assert.ok(!text.includes('Stop hook'), 'copilot has no hook mechanism — no Stop wording in its block')
+
+  // VS Code Copilot Chat reads .vscode/mcp.json with a `servers` key…
+  const vscode = readJson(path.join(root, '.memai', 'configs', 'copilot-vscode-mcp.json'))
+  assert.ok(vscode.servers?.memai, 'VS Code shape must use servers.memai')
+  assert.equal(vscode.mcpServers, undefined, 'VS Code shape must not use mcpServers')
+  // …while the Copilot CLI reads mcp-config.json with `mcpServers`.
+  const cli = readJson(path.join(root, '.memai', 'configs', 'copilot-cli-mcp-config.json'))
+  assert.ok(cli.mcpServers?.memai, 'Copilot CLI shape must use mcpServers.memai')
 })
 
 test('a second init run is idempotent and preserves existing config keys', async () => {

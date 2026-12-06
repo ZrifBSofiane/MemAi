@@ -32,13 +32,14 @@ export const INIT_MARKER_START = '<!-- memai:start -->'
 export const INIT_MARKER_END = '<!-- memai:end -->'
 
 /** Agents we know how to onboard. `all` expands to every entry. */
-export const AGENTS = ['claude', 'codex', 'opencode', 'zcode', 'dsh', 'generic']
+export const AGENTS = ['claude', 'codex', 'opencode', 'zcode', 'dsh', 'copilot', 'generic']
 export const AGENT_TARGETS = {
   claude: ['CLAUDE.md'],
   codex: ['AGENTS.md'],
   opencode: ['AGENTS.md'],
   zcode: ['AGENTS.md'],
   dsh: ['AGENTS.md'],
+  copilot: ['.github/copilot-instructions.md'],
   generic: ['AGENTS.md'],
 }
 
@@ -51,7 +52,8 @@ export const INIT_HELP = `Usage: memai init [options]
 
   --agent NAME        one of ${AGENTS.join('|')}|all (repeatable / comma separated).
                       Default: auto-detect from CLAUDE.md, .claude/, opencode.json,
-                      .codex/, .zcode/, installed CLIs; falls back to generic.
+                      .codex/, .zcode/, .github/copilot-instructions.md, installed
+                      CLIs; falls back to generic.
   --write-configs     also merge .mcp.json (Claude Code) and opencode.json safely
   --no-skill          do not install the Agent Skills package (skills/memai/)
   --md                print the instruction block(s) as Markdown and exit (writes nothing)
@@ -340,6 +342,10 @@ export function configSnippets({ root }) {
     'zcode-config.json': JSON.stringify(zcode, null, 2) + '\n',
     'codex-config.toml': codexToml,
     'claude-settings-hooks.json': JSON.stringify(claudeHooks, null, 2) + '\n',
+    // GitHub Copilot: VS Code Copilot Chat reads .vscode/mcp.json with a
+    // `servers` key; the Copilot CLI reads mcp-config.json with `mcpServers`.
+    'copilot-vscode-mcp.json': JSON.stringify({ servers: { memai: { type: 'stdio', command: entry.command, args: entry.args } } }, null, 2) + '\n',
+    'copilot-cli-mcp-config.json': JSON.stringify({ mcpServers: { memai: { command: entry.command, args: entry.args } } }, null, 2) + '\n',
   }
 }
 
@@ -366,6 +372,7 @@ export function detectAgents({ root, env = process.env } = {}) {
   if (has('opencode.json') || has('.opencode') || onPath('opencode', env)) found.add('opencode')
   if (has('.zcode') || onPath('zcode', env)) found.add('zcode')
   if (has('.dsh') || env.DSH_HOME) found.add('dsh')
+  if (has('.github/copilot-instructions.md')) found.add('copilot')
   if (!found.size) found.add('generic')
   return AGENTS.filter((a) => found.has(a))
 }
@@ -556,6 +563,9 @@ export async function runInit(argv = [], { env = process.env, cwd = process.cwd(
   }
   if (agents.includes('generic')) {
     manualSteps.push('Generic MCP clients (Cursor/Zed/Cline/Gemini/…): point the client at .memai/configs/generic-mcp.json.')
+  }
+  if (agents.includes('copilot')) {
+    manualSteps.push('GitHub Copilot: .github/copilot-instructions.md holds the paging rules (the coding agent reads AGENTS.md too). For Copilot Chat in VS Code copy .memai/configs/copilot-vscode-mcp.json into .vscode/mcp.json; for the Copilot CLI use .memai/configs/copilot-cli-mcp-config.json. No hooks exist on Copilot — session end stays a manual `memai checkpoint` / `memai pack handoff`.')
   }
   if (skillResult) {
     if (skillResult.error) {

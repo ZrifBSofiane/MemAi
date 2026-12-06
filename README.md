@@ -294,6 +294,7 @@ an install vs copied from vendor docs) is in
 | **Codex** | `AGENTS.md` block | `~/.codex/config.toml` → `[mcp_servers.memai]` | instruction block only | [`adapters/codex/`](adapters/codex/) |
 | **OpenCode** | `AGENTS.md` block | `opencode.json` → `mcp.servers.memai` (v2 shape) | `initialize.instructions` appended by OpenCode | [`adapters/opencode/`](adapters/opencode/) |
 | **ZCode** | `AGENTS.md` block | `~/.zcode/cli/config.json` → `mcp.servers.memai` | process hooks on `SessionStart`/`Stop` (opt-in) | [`adapters/zcode/`](adapters/zcode/) |
+| **GitHub Copilot** | `AGENTS.md` block (coding agent) + `.github/copilot-instructions.md` | VS Code `.vscode/mcp.json` → `servers.memai`; Copilot CLI `mcp-config.json` → `mcpServers.memai` | instruction files only (no hooks — session end is a manual `memai checkpoint`) | [`adapters/copilot/`](adapters/copilot/) |
 | **DeepSeek Harness (DSH)** | in-process plugin guidance + `AGENTS.md` | MCP server (supported path) | experimental in-process bundle | [`adapters/dsh/`](adapters/dsh/) |
 | **Generic MCP** (Cursor, Zed, Cline, Gemini CLI, …) | the agent's rules file | `mcpServers` JSON (Zed: `context_servers`) | — | [`adapters/generic/`](adapters/generic/) |
 
