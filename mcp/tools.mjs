@@ -19,16 +19,16 @@ import { defaultAgent, isGranularTools, openProject, closeProject } from './path
 export const TOOL_NAME = 'mem'
 export const SERVER_NAME = 'memai-mcp'
 
-export const OPS = ['card', 'map', 'query', 'fault', 'get', 'diff', 'status', 'index', 'note', 'post', 'inbox', 'miss', 'graph', 'affected', 'pack']
+export const OPS = ['card', 'map', 'query', 'fault', 'sweep', 'get', 'diff', 'status', 'index', 'note', 'post', 'inbox', 'miss', 'graph', 'affected', 'pack']
 
 /** Ops that may create the store/db when it does not exist yet. */
 const WRITE_OPS = new Set(['index', 'note', 'post'])
 
 /** Per-op budget ceilings: one call must not be able to buy a huge context. */
-const MAX_BUDGET = { card: 1500, map: 3500, get: 4000, fault: 2500, query: 1200, diff: 1500, inbox: 2000, graph: 1200, affected: 1200, pack: 2500 }
+const MAX_BUDGET = { card: 1500, map: 3500, get: 4000, fault: 2500, query: 1200, sweep: 2500, diff: 1500, inbox: 2000, graph: 1200, affected: 1200, pack: 2500 }
 const DEFAULT_BUDGET = {
   card: DEFAULTS.card, map: DEFAULTS.map, get: DEFAULTS.get, fault: DEFAULTS.fault,
-  query: DEFAULTS.query, diff: DEFAULTS.diff, inbox: 900, affected: DEFAULTS.graph,
+  query: DEFAULTS.query, sweep: DEFAULTS.sweep, diff: DEFAULTS.diff, inbox: 900, affected: DEFAULTS.graph,
 }
 
 // The stated break-even from the measured benchmark (bench/RESULTS.md): below
@@ -73,12 +73,13 @@ function memInputSchema() {
       op: {
         type: 'string',
         enum: OPS,
-        description: 'Operation. card|map|status read pages; query+fault locate and fetch code; graph navigates module dependencies (target2: shortest path); affected: blast radius; get reads one page; diff resumes since a version (checkpoint/last); index refreshes after edits; note/post/inbox share state with other agents; miss logs a retrieval failure; pack assembles a handoff bundle.',
+        description: 'Operation. card|map|status read pages; query+fault locate and fetch code; sweep serves whole file bodies in one call when they fit the budget (small corpora only — large stores get an inventory); graph navigates module dependencies (target2: shortest path); affected: blast radius; get reads one page; diff resumes since a version (checkpoint/last); index refreshes after edits; note/post/inbox share state with other agents; miss logs a retrieval failure; pack assembles a handoff bundle.',
       },
       budget: { type: 'integer', minimum: 1, maximum: 4000, description: 'Token budget for this response; defaults are tuned, pass a smaller budget for a cheap peek.' },
       maxFiles: { type: 'integer', minimum: 1, maximum: 100000, description: 'index: cap on indexed files.' },
       force: { type: 'boolean', description: 'index: re-extract files even when unchanged.' },
-      q: { type: 'string', description: 'query: search terms or a symbol name. miss: the query that failed.' },
+      q: { type: 'string', description: 'query: search terms or a symbol name. miss: the query that failed. sweep with q: serve the query\'s hit files whole.' },
+      files: { type: 'string', description: 'sweep: comma-separated paths to serve whole (sweep --files a,b).' },
       k: { type: 'integer', minimum: 1, maximum: 20, description: 'query: number of ranked hits (default 5).' },
       rg: { type: 'boolean', description: 'query: also union a ripgrep pass over file bodies (ground-truth net for content the index does not page).' },
       body: { type: 'boolean', description: 'query: also return the top symbol body in the same call — locate and read in one model turn. The reply names next-best candidates, so correcting a wrong pick costs one fault.' },
@@ -147,6 +148,11 @@ const granularSpec = [
     name: 'mem_fault', op: 'fault', title: 'MemAi: page one slice',
     description: `Demand-page exactly one symbol body / line range / file page; deep: true appends callees and best-effort callers. With no budget a whole symbol up to 2,500 tokens is returned complete — pass a budget only for a deliberately small slice. Comma-separated targets batch several slices into one call. This is the default way to read code: prefer it over reading whole files. ${WHEN_NOT_USE} If you need the whole file anyway, read it directly.`,
     inputSchema: { type: 'object', properties: { target: { type: 'string' }, deep: { type: 'boolean' }, budget: { type: 'integer', minimum: 1, maximum: 2500 } }, required: ['target'], additionalProperties: false },
+  },
+  {
+    name: 'mem_sweep', op: 'sweep', title: 'MemAi: serve whole files',
+    description: 'Whole-file serving under a budget (default 2,500 tokens): when the candidate files fit, one reply carries their complete bodies — the read-everything amortization that beats paging on small corpora. No args sweeps every indexed file (small stores only; a larger store returns a size inventory instead), files: "a,b" sweeps listed paths, q: "terms" sweeps the query\'s hit files. Bodies are read from disk at call time, so the reply is as fresh as the working tree. Do not use it on large repositories — the inventory fallback is the reply.',
+    inputSchema: { type: 'object', properties: { q: { type: 'string' }, files: { type: 'string' }, budget: { type: 'integer', minimum: 1, maximum: 2500 } }, additionalProperties: false },
   },
   {
     name: 'mem_get', op: 'get', title: 'MemAi: read a page',
@@ -314,6 +320,13 @@ export async function dispatch({ root = null, db = null, env = process.env, cwd 
         const target = str(args.target)
         if (!target) return errorResult(op, 'fault requires target (symbol | path#symbol | path:line | path)')
         return toToolResult(op, pages.fault(target, { budget: budgetFor('fault', args), deep: !!args.deep }))
+      }
+      case 'sweep': {
+        const files = str(args.files)
+        const q = str(args.q)
+        if (files) return toToolResult(op, pages.sweep({ scope: 'files', files: files.split(',').map((p) => p.trim()).filter(Boolean), budget: budgetFor('sweep', args) }))
+        if (q) return toToolResult(op, pages.sweep({ scope: 'q', q, budget: budgetFor('sweep', args) }))
+        return toToolResult(op, pages.sweep({ scope: 'all', budget: budgetFor('sweep', args) }))
       }
       case 'miss': {
         if (args.stats) return toToolResult(op, pages.missStats({ budget: budgetFor('query', args) }))

@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] — 2026-12-06
+
+The sweep round — porting the one measured Obsidian win into MemAi
+([`bench/OBSIDIAN.md`](bench/OBSIDIAN.md)): read-everything amortization on
+small corpora, without the vault's weaknesses (no authorship tax, no
+freshness rot, complete code bodies).
+
+### Added
+
+- **`sweep` op** (CLI `memai sweep`, MCP `{"op":"sweep"}` /
+  `mem_sweep`): serves whole file bodies in one call when they fit the
+  budget (`DEFAULTS.sweep` = 2,500 tokens). Bodies are read from disk at
+  call time — fresh by construction. Scopes: whole store (small corpora
+  only — a larger store gets a size inventory, never a random prefix),
+  `--files a,b`, or plain terms for a query's hit files. Over-budget
+  files are excluded **by name**, never silently clamped.
+- **Query small-union auto-inline**: when a default-budget query's hit
+  files (≥2 distinct) all fit the sweep budget, the reply carries their
+  whole bodies instead of descriptors + a later fault. Explicit asks keep
+  their exact contract — `body: true` still returns the pick+candidates
+  shape, an explicitly small budget is still a cheap peek. Large corpora
+  never pass the byte precheck, so their replies are byte-identical.
+
+### Changed
+
+- `query()` reply shaping extracted to `_queryReply()` — the FAULT_AUTO_MAX
+  tripwire had tripped (2,270 of 2,500 src tokens after adding the inline
+  branch); the extraction restored a 615-token margin (1,885), below the
+  pre-round size. Same structural repair as 0.15's `_bodyPick()`.
+- Instruction surfaces updated (skill, init block, card protocol line,
+  `mem_sweep` granular tool, adapter AGENTS.md blocks) — never shrink.
+
+### Gates
+
+- 188/188 tests (7 new sweep suites), selftest 18/18.
+- Fresh-index A/B gates and the graphify/Obsidian benchmark arms are
+  recorded in [`bench/BENCHMARK-0.17.0-graphify.md`](bench/BENCHMARK-0.17.0-graphify.md),
+  [`bench/EVAL-0.17.0.md`](bench/EVAL-0.17.0.md) and the round-2 section of
+  [`bench/OBSIDIAN.md`](bench/OBSIDIAN.md).
+
 ## [0.16.0] — 2026-12-06
 
 The graph-intent round — with a finding that reframed it: **the

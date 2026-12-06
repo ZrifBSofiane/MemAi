@@ -96,3 +96,90 @@ REST API v5.6.0, API-key auth, TLS on 27123); runner:
 `.tmp/obsidian-flows.mjs` (list → read-all → fact checks → B7 PATCH);
 MemAi arm: `BENCHMARK-0.16.0-graphify.md` armB numbers. Vault kept at
 `D:/Projects/MemAi-obsidian-vault/`.
+
+---
+
+# Round 2 — the sweep rematch (MemAi 0.17.0, 2026-12-06)
+
+Round 1 ended with a proposal: port the vault's one real win — read-all
+amortization on a small knowledge base — into MemAi. 0.17.0 shipped it as
+the `sweep` op plus a small-union auto-inline in `query` (spec:
+`docs/superpowers/specs/2026-12-06-sweep-design.md`). This is the rematch
+on the property Obsidian won.
+
+## Setup
+
+- **corpus12**: 12 real files from this repository (adapter MCP configs,
+  hooks config, `bin/memai-mcp.mjs`, `src/tokens.mjs`, the CI workflow),
+  9,028 bytes ≈ **2,262 indexed tokens** at
+  `D:/Projects/MemAi-sweep17/corpus12/` — the vault-equivalent: a
+  knowledge base small enough to read whole (round 1's vault was 12 notes
+  ≈ 1,845 tokens).
+- **MemAi 0.17.0 sweep arm**: fresh index, `card` (215) + `sweep` (2,473 —
+  12/12 files served whole, ~2,457 of the 2,500 default budget, bodies
+  read fresh from disk). All nine questions then answer from loaded
+  context. Fact checks identical in spirit to round 1's (key facts
+  verbatim in the payload): **9/9 pass**.
+- **MemAi 0.16.0 paged arm** (the same corpus, fresh 0.16 store): the
+  same nine questions via the paged protocol — `card` once, then
+  query→get/fault per flow, `--rg` for the body-only literal, `--body` +
+  candidate recovery for the wrong-pick flow. Envelope tokens summed;
+  **16 calls**.
+- **Obsidian arm**: round 1's recorded numbers (2,489 tok, 18 calls,
+  6/9→7/9). Disclosed: the vault was a *different* corpus — hand-authored
+  notes about this repo, not these 12 files — so this column is the
+  reference point for the property class, not a same-corpus number.
+
+The nine questions instantiate round 1's flow classes on corpus12's
+content (how/body: how does `memai-mcp` start; what-registers: which
+adapter file declares the SessionStart hook; where-defined/route: which
+config key per adapter; body-only literal: the 3.966 calibration constant
+— invisible to signatures; locate+body: `estTokens('')`; freshness: a
+symbol appended to `src/tokens.mjs` mid-session; one complete body:
+`clampText` whole; wrong-pick + recovery: `mcpServers` across five JSON
+configs).
+
+## Results
+
+| | Obsidian vault (round 1, recorded) | MemAi 0.16.0 paged (same corpus) | **MemAi 0.17.0 sweep** |
+| --- | ---: | ---: | ---: |
+| knowledge-load (once) | 1,927 tok (1 list + 12 reads) | card 184 | card 215 + sweep 2,473 = **2,688** |
+| per-flow retrieval | 0 tok amortized | 73–340 tok/flow, 2 calls per flow | **0 tok amortized** |
+| freshness (new symbol mid-session) | 562 tok, 2 calls + a human-authored note first | 48 tok, 1 call | **48 tok, 1 call** |
+| answerable | 6/9 (+1 authored) | 9/9 | **9/9** |
+| total (nine flows incl. B7) | 2,489 tok | **1,752 tok** | **2,736 tok** |
+| calls (model turns) | 18 | 16 | **3** |
+
+## The honest reading
+
+- **The sweep arm matches Obsidian's amortization property**: everything
+  is in context after 2 calls, every later question costs 0 retrieval,
+  and — unlike the vault — the loaded content is the code itself, so
+  completeness is 9/9 by construction and freshness needs no author.
+- **On tokens, paged serving still wins on a corpus this small**
+  (1,752 vs 2,736): the JSON config pages are nearly whole-file anyway,
+  and paging skips the files a question doesn't touch. What the sweep
+  buys is **turns** — 3 calls for the whole session vs 16 — and turn
+  count is the cost the live A/B rounds measured as dominant. The token
+  break-even against paged serving sits around ~14 questions on this
+  corpus; the call break-even is immediate.
+- **Scale guard intact**: on the 106-file gf17 corpus the same round's
+  A/B shows byte-identical paged behavior (`BENCHMARK-0.17.0-graphify.md`
+  — the sweep never triggers), and a `sweep all` on a large store returns
+  a size inventory instead of a prefix, so the O(vault) trap cannot be
+  walked into blindly.
+- **Verdict vs round 1**: the one metric Obsidian held — amortized
+  read-all on a small knowledge base — is now matched by MemAi *with*
+  completeness (9/9 vs 6/9→7/9), *with* code bodies (a vault cannot serve
+  a 2,000-token method), and *without* the authorship tax on freshness
+  (48 tok, 1 call, no human). Obsidian remains the better human PKM; as
+  an agent memory, its win condition no longer exists in MemAi's absence.
+
+## Reproduce (round 2)
+
+corpus12 at `D:/Projects/MemAi-sweep17/corpus12/` (12 files, 9,028 B).
+Sweep arm: `<0.17 bin> index && card && sweep` in that root; fact checks
+in `.tmp/g17-sweep-text.txt`. Paged arm: fresh `.memai`, index with the
+0.16 bin, runner `.tmp/g17-corpus12-paged.mjs` (envelope tokens).
+Obsidian column: round 1's recorded numbers, disclosed as a different
+(analogous) corpus.

@@ -51,6 +51,9 @@ Usage:
   memai status|card|map|diff|get|query|fault|note|post|inbox|agents|edit|merge ...
                                   Core paging commands (text on stdout, tokens on every reply;
                                   --json for the machine envelope).
+  memai sweep [--files a,b] [--budget N]  Serve whole file bodies in one call when they fit
+                                  the budget (fresh from disk; a large store returns an
+                                  inventory instead). Plain terms sweep a query's hit files.
   memai graph <path|sym> [--depth N]      Module dependency navigation (importers/imports/chains/cycles).
   memai pack [topic] [--fault "a,b"]      Budgeted handoff bundle for the next session.
   memai eval [--fixtures FILE] [--k N]    Retrieval quality harness (recall@k / MRR per mode).
