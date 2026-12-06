@@ -7,9 +7,9 @@
   "author": "MemAi contributors",
   "private": false,
   "bin": {
-    "memai": "./bin/memai.mjs",
-    "memai-mcp": "./bin/memai-mcp.mjs",
-    "memai-cli": "./bin/memai.mjs"
+    "memai": "bin/memai.mjs",
+    "memai-mcp": "bin/memai-mcp.mjs",
+    "memai-cli": "bin/memai.mjs"
   },
   "exports": {
     ".": "./src/page.mjs",
