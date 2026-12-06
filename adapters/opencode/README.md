@@ -1,9 +1,8 @@
 # MemAi — OpenCode adapter
 
-> **Install today:** `memai-cli` is not on npm yet — the `npx -y -p memai-cli …` commands
-> below go live at the first publish. Until then, install from the repo
-> (`npm i -g github:ZrifBSofiane/MemAi`, or clone and run `node bin/memai.mjs …`)
-> and substitute `memai` for the npx prefix.
+> **Installed from npm:** `memai-cli@0.18.0` is live — the `npx -y -p memai-cli …` commands
+> below work as written. Prefer a global install? `npm i -g memai-cli`, then `memai …`
+> replaces the npx prefix.
 
 OpenCode v2 reads project rules from `AGENTS.md` only (it does not fall back to `CLAUDE.md`) and
 MCP servers from `mcp.servers` in `opencode.json` / `opencode.jsonc` (or
