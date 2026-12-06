@@ -910,10 +910,12 @@ export class MemoryPages {
     }
     // Small-union auto-inline (0.17 sweep — the Obsidian read-all port): when
     // every hit file fits the sweep budget, serving them whole in this reply
-    // amortizes better than descriptors + a later fault. An explicitly small
-    // budget keeps its cheap-peek contract; large corpora never pass the
-    // byte precheck, so their replies stay byte-identical to paged serving.
-    const swept = budget >= DEFAULTS.query ? this._sweepInline(top) : null
+    // amortizes better than descriptors + a later fault. Explicit asks keep
+    // their exact contract — a small budget is a cheap peek, and `--body`
+    // wants the pick+candidates shape — so the inline only replaces the
+    // default reply. Large corpora never pass the byte precheck, so their
+    // replies stay byte-identical to paged serving.
+    const swept = !body && budget >= DEFAULTS.query ? this._sweepInline(top) : null
     // Reply shaping lives in _queryReply (extracted 0.17) so query() keeps a
     // comfortable FAULT_AUTO_MAX margin — the 0.15 _bodyPick precedent.
     const r = this._queryReply(q, top, hits, terms, { budget, rgNote, swept })
@@ -1443,12 +1445,12 @@ export class MemoryPages {
     }
     const served = this._sweepServe(paths, budget)
     if (!served.files.length) {
-      // Inventory fallback: nothing fits — name every piece with its size so
-      // the caller can raise the budget or narrow the scope. No descriptors
-      // masquerading as content.
+      // Inventory fallback: nothing fits — name every piece with its size (and
+      // the reason, when there is one) so the caller can raise the budget or
+      // narrow the scope. No descriptors masquerading as content.
       const inv = [
         `# sweep ${scope}${q ? ` "${q}"` : ''} — nothing fits budget ${budget} (store total ~${this._corpusTokens()} tok)`,
-        ...paths.map((p) => `  ${p} ~${served.sizes.get(p) ?? this._pathTokens(p)} tok`),
+        ...served.excluded.map((e) => `  ${e.path} ~${e.tokens ?? served.sizes.get(e.path) ?? this._pathTokens(e.path)} tok${e.reason ? ` (${e.reason})` : ''}`),
         '(raise --budget, or sweep --files a,b for a subset)',
       ]
       const r = clampText(inv.join('\n'), budget)
