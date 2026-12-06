@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { sha1 } from './store.mjs'
+import { sha1, stemWord } from './store.mjs'
 import { estTokens, clampText } from './tokens.mjs'
 import { EXTRACTOR_VERSION, KEYWORDS, langOf, isTestPath, isDocPath, indexFiles } from './extract.mjs'
 
@@ -55,6 +55,42 @@ function pathBoost(p, terms) {
     if (t.length >= 4 && tokens.some((k) => k.startsWith(t) || t.startsWith(k))) return 2
   }
   return 0
+}
+
+const GRAPH_TERMS = new Set(['import', 'imports', 'importer', 'importers', 'depend', 'depends', 'dependent', 'dependents', 'dependency', 'dependencies', 'dep', 'cycle', 'cycles', 'chain', 'chains', 'shortest'])
+const GRAPH_STRONG = new Set(['importer', 'importers', 'blast', 'radius'])
+/** Graph-intent detection: the query names import-graph relations (needs two
+ *  distinct vocabulary terms, or one of the unambiguous ones). Kept from the
+ *  0.15 round — detection was never the failure; the edge-blind channel was. */
+function graphIntent(terms) {
+  const matched = terms.filter((x) => GRAPH_TERMS.has(x))
+  if (matched.length >= 2) return true
+  return terms.some((x) => GRAPH_STRONG.has(x))
+}
+
+/** Query evidence a candidate import-neighbour file carries on its own:
+ *  the count of distinct query terms its path segments (non-generic) or
+ *  hosted symbol names match lexically or by stem. Zero = edge-connected
+ *  but vocabulary-free — the 0.15 failure mode; such files are not
+ *  injected. */
+function neighbourEvidence(p, terms, store) {
+  const s = String(p)
+  const slash = s.lastIndexOf('/')
+  const base = (slash >= 0 ? s.slice(slash + 1) : s).replace(/\.[a-z0-9]+$/i, '')
+  const dirs = slash >= 0 ? s.slice(0, slash) : ''
+  const pathTokens = `${base} ${dirs}`.toLowerCase().split(/[^a-z0-9_$]+/).filter((tok) => tok && !GENERIC_PATH_TOKENS.has(tok))
+  const matched = new Set()
+  for (const t of terms) {
+    for (const tok of pathTokens) {
+      if (tok === t || stemWord(tok) === stemWord(t) || ((tok.startsWith(t) || t.startsWith(tok)) && Math.min(tok.length, t.length) >= 5)) { matched.add(t); break }
+    }
+    if (matched.has(t)) continue
+    for (const r of store.symbolsForPage(`file:${p}`)) {
+      const lname = String(r.lname ?? r.name ?? '').toLowerCase()
+      if (lname.includes(t) || (t.length >= 5 && lname.includes(stemWord(t)))) { matched.add(t); break }
+    }
+  }
+  return matched.size
 }
 
 /** Page-hit score. Pages are coarse evidence (any term in a big page), so their
@@ -836,6 +872,34 @@ export class MemoryPages {
       } else kept.push(h)
     }
     if (testTail.length) hits = [...kept, ...testTail]
+    // Graph-intent channel v2 (0.16): a query naming import-graph relations
+    // pulls the top hits' one-hop import neighbours — but only files that
+    // carry their own query evidence (hosted symbols stem-matching a term, or
+    // a non-generic path segment), scored by matched-term count so the
+    // evidence-bearing implementation outranks an equally-connected utility.
+    // This fixes both 0.15 failure modes: edge-connected-but-irrelevant files
+    // never enter, and equal-score crowding is broken by evidence.
+    if (graphIntent(terms)) {
+      const { fwd, rev } = this._importEdges()
+      const poolFiles = new Set(hits.map((h) => h.path).filter(Boolean))
+      const neighbours = []
+      for (const h of hits.slice(0, 3)) {
+        if (!h.path || neighbours.length >= 6) continue
+        const rel = normPath(h.path)
+        for (const nb of [...(fwd.get(rel)?.keys() ?? []), ...(rev.get(rel)?.keys() ?? [])]) {
+          if (poolFiles.has(nb) || neighbours.some((n) => n.path === nb)) continue
+          if (isTestPath(nb) || isDocPath(nb)) continue
+          const ev = neighbourEvidence(nb, terms, this.store)
+          if (!ev) continue
+          neighbours.push({ pageId: `file:${nb}`, kind: 'page', path: nb, symbol: null, line: null, snippet: `(import-graph neighbour of ${h.path})`, score: Math.round((pageScore(nb, terms) + 0.2 + 0.5 * Math.min(2, ev)) * 1000) / 1000 })
+          if (neighbours.length >= 6) break
+        }
+      }
+      if (neighbours.length) {
+        hits = [...hits, ...neighbours]
+        hits.sort((a, b) => b.score - a.score || (a.path?.length ?? 0) - (b.path?.length ?? 0) || (a.path ?? '').localeCompare(b.path ?? '') || (a.line ?? 0) - (b.line ?? 0))
+      }
+    }
     const top = hits.slice(0, k + (rg ? 5 : 0))
     if (this.staleCheck !== false) {
       for (const h of top) {
