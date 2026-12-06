@@ -1,5 +1,10 @@
 # MemAi — Claude Code adapter
 
+> **Install today:** `memai-cli` is not on npm yet — the `npx -y -p memai-cli …` commands
+> below go live at the first publish. Until then, install from the repo
+> (`npm i -g github:ZrifBSofiane/MemAi`, or clone and run `node bin/memai.mjs …`)
+> and substitute `memai` for the npx prefix.
+
 Three independent pieces; use any subset.
 
 | Piece | File here | Copy/merge to | What it does |
