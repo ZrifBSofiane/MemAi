@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.2] — 2026-12-08
+
+### Added
+
+- **.NET solutions are now first-class corpus.** `.sln`, `.csproj` (+ `.props`,
+  `.targets`, `.config`, `.razor`, `.cshtml`) files enter the store — the
+  extension gate previously dropped them all, so project metadata was invisible
+  to the index, the card and queries (reported from the field: "doesn't
+  reliably index solution/project metadata or the WindowingPrototype name").
+  `.sln` `Project(...)` lines extract as `project` symbols; key `.csproj`
+  properties (`RootNamespace`, `AssemblyName`, `TargetFramework`, …) extract as
+  `config` symbols; `.razor`/`.cshtml` extract with the C# rules.
+- **The project card speaks dotnet.** A repo with a solution gets its name in
+  the card header and `build: dotnet build <sln>` / `test: dotnet test <sln>`
+  command lines, matching what package.json repos already got.
+- **Wider C# symbol extraction.** `namespace` declarations, modifier-led
+  methods and constructors (`static void Main(...)`, `public Foo(...)`),
+  properties (`{ get; set; }`), `const` and `static`/`readonly` fields now
+  become symbols — previously only classes and access-modifier methods were
+  seen. Extractor version bumped to `x3`; first index after upgrade re-reads
+  everything once.
+
 ## [0.18.1] — 2026-12-07
 
 ### Fixed

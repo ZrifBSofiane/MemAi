@@ -19,7 +19,7 @@ test.after(() => {
 })
 
 test('extractor version bumps for comment capture', () => {
-  assert.equal(EXTRACTOR_VERSION, 'x2')
+  assert.equal(EXTRACTOR_VERSION, 'x3')
 })
 
 test('a // comment above a symbol is captured into its signature', () => {
