@@ -18,13 +18,15 @@ import { sha1 } from './store.mjs'
 import { estTokens, clampText } from './tokens.mjs'
 
 /** Bump when extraction output changes; it participates in every page hash. */
-export const EXTRACTOR_VERSION = 'x2' // x2: doc comments ride symbol signatures
+export const EXTRACTOR_VERSION = 'x3' // x3: .NET metadata files + wider C# symbol rules
 
 const LANG_BY_EXT = {
   js: 'js', mjs: 'js', cjs: 'js', jsx: 'js',
   ts: 'ts', tsx: 'ts', mts: 'ts', cts: 'ts',
   py: 'py', go: 'go', rs: 'rs', java: 'java', kt: 'java', cs: 'cs',
   rb: 'rb', php: 'php', sql: 'sql', json: 'json',
+  sln: 'sln', csproj: 'xml', props: 'xml', targets: 'xml', config: 'xml',
+  razor: 'cs', cshtml: 'cs',
   yaml: 'yaml', yml: 'yaml', toml: 'toml', md: 'md', markdown: 'md',
   sh: 'sh', bash: 'sh', ps1: 'sh', html: 'html', htm: 'html', css: 'css', scss: 'css',
 }
@@ -182,9 +184,23 @@ function rulesFor(lang) {
     { re: /^\s*(?:pub\s+)?mod\s+(\w+)/, kind: 'module' },
     { re: /^\s*(?:pub\s+)?const\s+(\w+)/, kind: 'const' },
   ]
+  if (lang === 'sln') return [
+    { re: /^Project\("\{[0-9A-Fa-f-]+\}"\)\s*=\s*"([^"]+)"/, kind: 'project' },
+  ]
+  if (lang === 'xml') return [
+    // Key MSBuild/SDK properties only — the Project tag and ItemGroups are noise.
+    { re: /^\s*<(RootNamespace|AssemblyName|TargetFrameworks?|PackageId|Product|Company|Version|PackageVersion|LangVersion)>([^<]+)<\/\1>/, kind: 'config', nameFrom: 1 },
+  ]
   if (lang === 'java' || lang === 'cs') return [
     { re: /^\s*(?:public|private|protected|internal|static|final|abstract|sealed|partial|\s)*\s*(?:class|interface|enum|record|struct)\s+(\w+)/, kind: 'class' },
+    { re: /^\s*namespace\s+([\w.]+)/, kind: 'namespace' },
     { re: /^\s*(?:public|private|protected|internal)\s+(?:static\s+)?(?:final\s+)?(?:async\s+)?[\w<>[\],.? ]+\s+(\w+)\s*\(/, kind: 'method' },
+    // Modifier-led methods and constructors: `static void Main(...)`, `public Foo(...)`.
+    // No `new` in the modifier set — it would swallow object-creation statements.
+    { re: /^\s*(?:(?:public|private|protected|internal|static|async|extern|unsafe|virtual|override|sealed)\s+)+(?:[\w<>[\],.?]+\s+)?(\w+)\s*\(/, kind: 'method' },
+    { re: /^\s*(?:public|private|protected|internal)\s+(?:static\s+|new\s+)*[\w<>[\],.? ]+\s+(\w+)\s*\{\s*(?:get|set|init|private|protected|internal|\})/, kind: 'prop' },
+    { re: /^\s*(?:public|internal|protected|private)\s+(?:static\s+|readonly\s+|const\s+)*const\s+[\w<>[\],.? ]+\s+(\w+)/, kind: 'const' },
+    { re: /^\s*(?:public|internal|protected|private)\s+(?:(?:static|readonly)\s+)+[\w<>[\],.? ]+\s+(\w+)\s*[;=]/, kind: 'field' },
   ]
   if (lang === 'rb') return [
     { re: /^\s*def\s+(?:self\.)?(\w+[?!=]?)/, kind: 'function' },
@@ -491,6 +507,14 @@ export function readConfigInfo(root, files) {
         for (const m of t.matchAll(/^([A-Za-z0-9_-]+)\s*=\s*"([^"\n]{1,110})"/gm)) if (/^(pytest|ruff|mypy|black)$/.test(m[1])) info.commands.push({ name: m[1], cmd: m[1] })
       }
     } catch {}
+  }
+  // .NET solution / project metadata: name the solution, carry dotnet commands.
+  const slnRel = relPaths.find((p) => /\.sln$/i.test(p) && p.split('/').length <= 2)
+  if (slnRel) {
+    if (!info.name) info.name = path.basename(slnRel).replace(/\.sln$/i, '')
+    const slnArg = slnRel.includes(' ') ? `"${slnRel}"` : slnRel
+    if (!info.commands.some((c) => c.name === 'build')) info.commands.push({ name: 'build', cmd: `dotnet build ${slnArg}` })
+    if (!info.commands.some((c) => c.name === 'test')) info.commands.push({ name: 'test', cmd: `dotnet test ${slnArg}` })
   }
   if (!info.commands.length) {
     if (relPaths.some((p) => p === 'Makefile' || p === 'makefile')) info.commands.push({ name: 'make', cmd: 'make test' })
