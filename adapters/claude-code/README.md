@@ -9,7 +9,7 @@ Three independent pieces; use any subset.
 | Piece | File here | Copy/merge to | What it does |
 | --- | --- | --- | --- |
 | MCP server (project scope) | `mcp.json` | `.mcp.json` at the repo root | exposes one `mem` tool (`mcp__memai__mem`) |
-| SessionStart hook (optional) | `settings-hooks.json` | `.claude/settings.json` (project) or `~/.claude/settings.json` (user) | injects the ~200-token project card as `additionalContext` before the first prompt |
+| SessionStart hook (optional) | `settings-hooks.json` | `.claude/settings.json` (project) or `~/.claude/settings.json` (user) | injects the ~270-token project card as `additionalContext` before the first prompt |
 | Skill (optional) | [`../../skills/memai/SKILL.md`](../../skills/memai/SKILL.md) | `.claude/skills/memai/SKILL.md` (installed for you) | tells Claude when and how to page |
 
 Fastest path: `npx -y memai-cli init --agent claude --write-configs` writes the store, a
@@ -82,8 +82,8 @@ shape is accepted for `SubagentStart`, so a spawned Claude Code subagent also st
 
 Notes:
 
-- `additionalContext` is capped at 10,000 characters by Claude Code; the card is capped well below
-  (~700 tokens).
+- `additionalContext` is capped at 10,000 characters by Claude Code; the card is
+  budget-capped at 700 tokens and measures ~200–310 on real repos.
 - The card is content-addressed and byte-stable while the repo is unchanged, so it does not
   churn the prompt prefix and provider prefix caching can still hit.
 - Hook commands run through a shell (PowerShell on Windows when Git Bash is absent); keep the

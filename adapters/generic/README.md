@@ -70,10 +70,11 @@ Output is JSON by default, with a token count in every reply; pass `--text` for 
 ```sh
 npx -y memai-cli init --agent all     # once per repo: store + index + instruction blocks
 npx -y memai-cli status               # corpus size, pages, versions, board state
-npx -y memai-cli card                 # ~200-token orientation page
+npx -y memai-cli card                 # ~270-token orientation page
 npx -y memai-cli map                  # file inventory + top symbols (most expensive page)
 npx -y memai-cli query "auth token"   # ranked hits with snippets
 npx -y memai-cli fault verifyToken    # one symbol body (or path:line / path#symbol)
+npx -y memai-cli sweep                # small repo? whole files in one call (~2,500 tok budget)
 npx -y memai-cli get file:src/auth.js # signatures for one file
 npx -y memai-cli diff --since <ver>   # resume delta
 npx -y memai-cli index                # re-index after edits (local, 0 model tokens)

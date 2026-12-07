@@ -1,5 +1,9 @@
 # MemAi — ZCode adapter
 
+> **Installed from npm:** `memai-cli@0.18.0` is live — the `npx -y -p memai-cli …` commands
+> below work as written. Prefer a global install? `npm i -g memai-cli`, then `memai …`
+> replaces the npx prefix.
+
 ZCode is Z.ai's coding-agent harness (desktop, web and terminal); its CLI sources are in
 [`hyudryu/ZCode`](https://github.com/hyudryu/ZCode) under `apps/zcode-cli/`. It has **first-class
 MCP support and a SessionStart hook system**, so MemAi can inject the card the same way it does in
@@ -76,7 +80,11 @@ Empty stdout is a no-op, so `memai hook card` printing nothing before the store 
 **Trust gate (verified 2026-11-22):** a hook entry added to `config.json` by hand does **not**
 run until ZCode marks it trusted — the runtime classifies it `workspace_hooks_pending_trust`
 with `effectiveRunnable: false` and skips it silently. Grant trust through the app's hooks
-review after adding any hook.
+review after adding any hook. ZCode caches MCP/hooks until restart, and `/mcp list` inside
+the client is the authoritative connected view.
+
+`init` also writes `PostToolUse` (index-on-edit) and `Stop` (checkpoint + handoff) hook
+events for ZCode — see `.memai/configs/zcode-config.json`.
 
 Exit code `2` blocks; MemAi always exits 0. Source:
 https://github.com/hyudryu/ZCode/blob/main/apps/zcode-cli/README.md ("Hooks Configuration").
@@ -100,11 +108,14 @@ alias and is not written by default (see `docs/install.md`). Docs: https://zcode
 
 ## Verification status
 
-**Documented from the ZCode CLI source and README; not verified on this machine** — `zcode` is not
-installed here. The shapes above come from `apps/zcode-cli/README.md` (MCP + hooks) and
-`packages/adapters/src/context/index.ts` (AGENTS.md resolution), not from a live config parse.
-Note ZCode's hook handler type is `"process"` with a separate `args` array (argv execution), not
-Claude Code's shell-string `"command"` — do not copy one hook block to the other tool unchanged.
+**Verified live on this machine** (ZCode desktop, 2026-12): the MCP configuration path
+(`~/.zcode/cli/config.json`, `mcp.servers`), the process-hook shape (`type: "process"` with a
+separate `args` array — argv execution, not Claude Code's shell-string `"command"`; do not copy
+one hook block to the other tool unchanged), the trust gate above, the client caching MCP/hooks
+until restart, and `/mcp list` as the authoritative connected view. **Documented from the CLI
+source, not executed:** the `AGENTS.md` resolution chain
+(`packages/adapters/src/context/index.ts`, `DEFAULT_PRIORITY_FILES = ["AGENTS.md"]`) and the
+in-session rendering of the injected card inside a live model session.
 
 There is no upstream documentation website for ZCode; the GitHub repository is the canonical
 source. If a future ZCode version changes these keys, fall back to the generic adapter

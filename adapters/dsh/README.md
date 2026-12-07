@@ -59,7 +59,7 @@ npx -y memai-cli index --root C:\path\to\project
 npx -y memai-cli status
 ```
 
-Then point the adapter at that database (`dbPath: 'C:\path\to\project\.memai\memai.db'`), or run the
+Then point the adapter at that database (`dbPath: 'C:\path\to\project\.memai\mem.db'`), or run the
 indexer with `--db`/`MEMAI_DB` to write to `$DSH_HOME/memai/mem.db` instead.
 
 ## Test
