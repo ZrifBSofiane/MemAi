@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.1] — 2026-12-07
+
+### Fixed
+
+- **The skill's `description` frontmatter is now quoted.** The unquoted value
+  contained `": "` (`(under ~1.3 KB): a plain read…`), which strict YAML
+  parsers reject as a nested mapping — reported from the field: the skill
+  silently failed to load in an IntelliJ IDEA + GitHub Copilot setup. Our own
+  lenient parser masked it. Quoting is content-neutral; a regression test now
+  asserts every frontmatter value is strict-YAML-safe (no unquoted `": "`).
+- **Upgrade note for existing users:** after updating the package, re-run
+  `memai skill install --force` — installed copies report `differs` until
+  replaced.
+
 ## [0.18.0] — 2026-12-06
 
 The note-ranking round (round B of the approved Obsidian-techniques
