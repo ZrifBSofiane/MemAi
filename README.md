@@ -69,10 +69,11 @@ prompt tokens **7.8×** and cost **−56%** on that task.
 
 | Idea | In practice |
 | --- | --- |
-| **One small card** | `memai card` → stack, entrypoints, build/test commands, layout, conventions, paging rules. ~200–280 tokens, byte-stable, content-addressed, with the current version for resume. |
+| **One small card** | `memai card` → stack, entrypoints, build/test commands, layout, conventions, paging rules. ~200–310 tokens, byte-stable, content-addressed, with the current version for resume. |
 | **One manifest** | `memai map` → one line per file with LOC + top symbols, budget-capped. The agent knows what exists without reading it. |
 | **Demand paging** | `memai query` returns ranked `path:line` snippets; `memai fault` materialises one symbol body — a whole symbol up to 2,500 tokens comes back `(complete)` without a budget (smaller slices labelled `(rest of …)`/`(truncated)`); `query --body --deep` returns the located body plus callers/callees in one call. Every response is token-counted and clamped to a hard budget. |
-| **Retrieval hardening** | stem-tolerant matching (`calibrate` reaches `calibration`-named identifiers); test-file hits capped so implementations surface; import-graph questions pull the implementation from one import edge away; `query --body` names next-best candidates so a wrong pick costs one fault, not another query. |
+| **Whole-corpus sweep** | `memai sweep` serves whole file bodies in one call when they fit the 2,500-token budget (small corpora) — the read-everything amortization, fresh from disk; a query whose hit files all fit inlines them automatically; on a large store it returns a size inventory instead of guessing. |
+| **Retrieval hardening** | stem-tolerant matching (`calibrate` reaches `calibration`-named identifiers); test-file hits capped so implementations surface; board notes matching the query rank in the reply (capped at 2); import-graph questions pull the implementation from one import edge away; `query --body` names next-best candidates so a wrong pick costs one fault, not another query. |
 | **Merkle deltas** | `memai diff --since <hash>` returns added/changed/removed files plus symbol churn in ~100 tokens; `diff --faults <sym>` appends the named slices. A new session or a fresh subagent resumes from a version stamp. |
 | **A shared board** | `note`/`post`/`inbox`/`merge` — append-only typed messages carrying page ids, never file bodies. Agents share state without model-written summaries or steering messages. |
 | **One integration surface** | A stdio [MCP](https://modelcontextprotocol.io) server (`memai-mcp`) plus a CLI (`memai`). `memai init` writes the per-agent instruction blocks and config snippets. |
@@ -127,10 +128,15 @@ repository** (81 files), same machine, same day. Full method,
 per-question numbers and honest losses in
 [`bench/BENCHMARK-0.7.0.md`](bench/BENCHMARK-0.7.0.md) — which also contains a
 same-tree A/B of 0.5.0 vs 0.7.0 code (1,461 → **1,438** tokens, no task worse).
-Earlier records: [`bench/BENCHMARK-0.5.0.md`](bench/BENCHMARK-0.5.0.md),
+**Current standing (0.18.0)** is the measured table at the top of this README:
+**1.50× fewer tokens** than graphify across the nine-flow protocol, with arm
+reproductions four rounds running — records:
+[`bench/BENCHMARK-0.18.0-graphify.md`](bench/BENCHMARK-0.18.0-graphify.md) and
+its 0.13–0.17 predecessors. Earlier navigation-era records:
+[`bench/BENCHMARK-0.5.0.md`](bench/BENCHMARK-0.5.0.md),
 [`bench/BENCHMARK-0.4.0.md`](bench/BENCHMARK-0.4.0.md),
 [`bench/BENCHMARK-0.3.0.md`](bench/BENCHMARK-0.3.0.md),
-[`bench/GRAPHIFY.md`](bench/GRAPHIFY.md)).
+[`bench/GRAPHIFY.md`](bench/GRAPHIFY.md).
 
 Across **six questions** spanning task types:
 
@@ -148,10 +154,12 @@ Across **six questions** spanning task types:
   included); graphify's rebuild no longer connects that pair even in
   undirected mode. `affected <target>` adds transitive blast radius in one
   page.
-- Self-measured retrieval (`memai eval`, 12 shipped fixtures): recall@5
-  **100%**, MRR **0.80** (index) / **0.74** (hybrid). A 40-fixture development
-  matrix (`bench/eval-fixtures-ext.json`, not the public baseline) scores 85% /
-  90% and is what the 0.11.0 ranking fixes are validated against.
+- Self-measured retrieval (`memai eval`): the 12 shipped fixtures score
+  recall@5 **100%**, MRR **0.80** (index) / **0.81** (hybrid); the 40-fixture
+  development matrix (`bench/eval-fixtures-ext.json`, the harder set every
+  release is gated on) scores **88%** index / **98%** hybrid (MRR 0.69 / 0.73)
+  — the five index misses are lexical classes recorded in
+  [`bench/EVAL-0.18.0.md`](bench/EVAL-0.18.0.md).
 - Honest fault labels (0.12.0): `fault <path>:<line>` returns the enclosing
   indexed symbol — `(complete)` only when the whole symbol is shown,
   `(rest of …)` / `(truncated: …)` when it is larger than the budget, `(window)`
@@ -222,6 +230,7 @@ manual fallbacks: `memai checkpoint`, `memai pack handoff`.
 ## Navigate, resume, evaluate
 
 ```bash
+memai sweep                          # whole files in one call when they fit the budget (small corpora)
 memai graph src/page.mjs --depth 2  # importers, imports, reverse chains, cycles
 memai graph resolveDb               # symbol targets resolve to their file
 memai graph --shortest a b          # BFS shortest import path between two files/symbols
@@ -243,7 +252,7 @@ run it after index upgrades to see whether recall actually moved.
 ```
                     ┌──────────────────────────────────────────────┐
   Claude Code       │  MCP server (memai-mcp)   CLI (memai)         │
-  Codex             │  one `mem` tool, 15 ops    same surface       │
+  Codex             │  one `mem` tool, 16 ops    same surface       │
   OpenCode     ───► │  JSON-RPC over stdio       JSON on stdout     │
   ZCode             └──────────────────┬───────────────────────────┘
   DSH plugin                           │ page ids · symbol anchors · version hashes
@@ -288,6 +297,7 @@ npx -y memai-cli query "where is auth checked"
 npx -y memai-cli query "verify token" --body --deep   # locate + body + callers/callees, one call
 npx -y memai-cli fault verifyToken     # one complete body slice (up to 2,500 tok), labelled
 npx -y memai-cli fault verifyToken,issueToken  # batch: several slices, one call
+npx -y memai-cli sweep                 # small repo? whole files in one call (~2,500 tok budget)
 npx -y memai-cli diff --since <version>  # on the next session / in a subagent
 npx -y memai-cli diff --since <version> --faults verifyToken  # delta + the changed slice
 ```
@@ -376,7 +386,7 @@ directory without `--force`. Verify with `memai skill list` and the agent's own 
 - the store, extractor, pager, budget clamping, delta and board: **18/18**
   `node bench/selftest.mjs` checks pass;
 - the benchmark numbers above (`node bench/bench.mjs`, rerun);
-- the MCP stdio handshake, tool list (one `mem` tool by default, 15 granular
+- the MCP stdio handshake, tool list (one `mem` tool by default, 16 granular
   tools under `MEMAI_GRANULAR_TOOLS=1`), `tools/call`, resources and the
   clean-stdout invariant (`node --test "test/*.test.mjs"`,
   `node scripts/mcp-probe.mjs`);
@@ -410,12 +420,17 @@ regression).
 
 ## Limitations
 
-MemAi is honest about where paging loses. All of these are measured, not guessed:
+MemAi is honest about where it loses. All of these are measured, not guessed:
 
-- **Small tasks lose.** If the task needs one file under ~1.2 KB (~300 tokens)
-  or one symbol, plain `read` is cheaper. Measured break-even: **≤ ~346 tokens
-  (~1.3 KB)** of file bodies. Paging pays when the target is >~2 KB, when ≥2
-  files are involved, or for a second question in the same session.
+- **One small file: a plain `read` still wins.** If the task needs exactly one
+  file under ~1.2 KB (~300 tokens) or one symbol, plain `read` is cheaper.
+  Measured break-even: **≤ ~346 tokens (~1.3 KB)** of file bodies.
+- **Small multi-file work now wins too** (changed in 0.17): `sweep` serves a
+  whole small corpus in one call — card + sweep loaded a 12-file corpus in
+  **3 calls total** for an entire nine-question session, versus 16 paged calls
+  ([`bench/OBSIDIAN.md`](bench/OBSIDIAN.md), round 2). The sweep budget is
+  ~2,500 tokens by default; on a larger store it returns a size inventory
+  instead of serving a prefix, and per-flow paging takes over.
 - **Query overhead is real.** A tool call costs ~45 tokens before content; many
   tiny queries lose to one full read. Use fewer, larger faults; stop when the
   question is answered.
@@ -466,11 +481,15 @@ PROTOCOL.md   normative page/version/delta/tool contract for implementers
 - [Design & cost model](docs/design.md)
 - [Evidence: where the tokens go](docs/evidence.md)
 - [Benchmark results](bench/RESULTS.md)
-- [Complete 0.11.0 benchmark](bench/BENCHMARK-0.11.0.md) ·
+- [Latest gate: 0.18.0 graphify + note ranking](bench/BENCHMARK-0.18.0-graphify.md) ·
+  [eval gates](bench/EVAL-0.18.0.md) ·
+  [Obsidian head-to-head](bench/OBSIDIAN.md) ·
+  [negative results](bench/NEGATIVE-doclinks.md)
+- [0.17.0 sweep](bench/BENCHMARK-0.17.0-graphify.md) ·
+  [0.11.0 ranking](bench/BENCHMARK-0.11.0-ranking.md) ·
   [0.9.0 fault](bench/BENCHMARK-0.9.0-fault-complete.md) ·
-  [0.10.0 composite](bench/BENCHMARK-0.10.0-composite.md) ·
-  [0.11.0 ranking](bench/BENCHMARK-0.11.0-ranking.md)
-- [Head-to-head vs graphify](bench/BENCHMARK-0.5.0.md) ·
+  [0.10.0 composite](bench/BENCHMARK-0.10.0-composite.md)
+- [Head-to-head vs graphify (navigation era)](bench/BENCHMARK-0.5.0.md) ·
   [archive: 0.4.0](bench/BENCHMARK-0.4.0.md) ·
   [archive: 0.3.0](bench/BENCHMARK-0.3.0.md) ·
   [archive: 0.2.1](bench/GRAPHIFY.md)
