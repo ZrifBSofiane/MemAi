@@ -60,7 +60,8 @@ Two paths, both ending at the same stdio command:
 
 - **Documented**: repo **Settings → Copilot → MCP** — add
   `npx -y -p memai-cli memai-mcp` as a stdio server. It runs on GitHub's
-  runners, so it resolves once `memai-cli` is published to npm.
+  runners, so it resolves against the published package
+  (`memai-cli@0.18.0` is live on npm).
 - **Committed form (community-documented)**: commit
   **`.github/copilot-mcp.json`** — the agent reads MCP servers from it with
   the same `{"servers": {…}}` shape VS Code uses:
@@ -81,9 +82,8 @@ Two paths, both ending at the same stdio command:
   agent's runners; use repository secrets for any credentials instead of
   hardcoding them. Naming varies across Copilot versions — verify the path
   your build expects (the settings-UI path is the documented fallback).
-  Until `memai-cli` is published, the coding agent still gets the paging
-  rules from `AGENTS.md` and can run the CLI if your workflow provisions it
-  on the runner.
+  The coding agent also gets the paging rules from `AGENTS.md`; with the
+  package on npm the committed MCP form needs no extra runner provisioning.
 
 ## No hooks — session end is a manual step
 
