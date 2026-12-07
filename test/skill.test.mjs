@@ -68,6 +68,32 @@ test('canonical SKILL.md parses and is portable Agent Skills frontmatter', () =>
   assert.ok(exists(path.join(canonicalSkillDir(), 'SKILL.md')))
 })
 
+test('frontmatter values are strict-YAML-safe: prose values are quoted (client-reported: an unquoted ": " broke IntelliJ parsing)', () => {
+  const raw = fs.readFileSync(path.join(canonicalSkillDir(), 'SKILL.md'), 'utf8')
+  const lines = raw.replace(/^\uFEFF/, '').split(/\r?\n/)
+  assert.equal(lines[0], '---')
+  const end = lines.indexOf('---', 1)
+  assert.ok(end > 0, 'frontmatter must close')
+  for (let i = 1; i < end; i++) {
+    const line = lines[i]
+    if (!line.trim() || line.trim().startsWith('#')) continue
+    const m = line.trim().match(/^([A-Za-z0-9_.-]+):\s*(.*)$/)
+    assert.ok(m, `frontmatter line ${i + 1} is not "key: value": ${line}`)
+    const value = m[2]
+    if (!value) continue // bare key (metadata:) is fine
+    const quoted = (value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))
+    if (quoted) continue
+    // An unquoted plain scalar must not contain ": " (colon+space) — strict
+    // YAML parsers read it as a nested mapping and fail the whole file. This
+    // exact break shipped in 0.18.0 ("...(under ~1.3 KB): a plain read…").
+    assert.ok(!value.includes(': '), `line ${i + 1} (${m[1]}) has an unquoted ": " — quote the value for strict YAML clients`)
+  }
+  // And the canonical skill still parses with our own parser after quoting.
+  const skill = readCanonicalSkill()
+  assert.equal(skill.ok, true, `frontmatter errors after quoting: ${skill.errors.join('; ')}`)
+  assert.ok(skill.data.description.includes('a plain read is cheaper'), 'description content unchanged by quoting')
+})
+
 test('parseSkillFrontmatter rejects missing name/description and provider-only fields', () => {
   assert.equal(parseSkillFrontmatter('no frontmatter').ok, false)
   const noName = parseSkillFrontmatter('---\ndescription: something useful\n---\nbody\n')

@@ -1,10 +1,10 @@
 ---
 name: memai
-description: Use MemAi's paged memory in a repository with a .memai store instead of re-reading files. Trigger for orientation (stack, build/test commands, entrypoints), locating a symbol or feature, reading one function body or line range, dependency or blast-radius questions (what imports this, what breaks if it changes, shortest import path), or resuming after edits in a new session. Skip it for a single small file (under ~1.3 KB): a plain read is cheaper.
+description: "Use MemAi's paged memory in a repository with a .memai store instead of re-reading files. Trigger for orientation (stack, build/test commands, entrypoints), locating a symbol or feature, reading one function body or line range, dependency or blast-radius questions (what imports this, what breaks if it changes, shortest import path), or resuming after edits in a new session. Skip it for a single small file (under ~1.3 KB): a plain read is cheaper."
 license: MIT
 compatibility: Requires a project with a MemAi store (`memai init`, Node >= 22.13) and either the `mem` MCP tool or the `memai` CLI on PATH. Local-only; no network. Works in Agent Skills clients including Claude Code, OpenCode, Codex, ZCode, DSH and generic SKILL.md hosts.
 metadata:
-  version: "0.18.0"
+  version: "0.18.1"
   docs: https://github.com/ZrifBSofiane/MemAi
   pager: .memai/mem.db
 ---
